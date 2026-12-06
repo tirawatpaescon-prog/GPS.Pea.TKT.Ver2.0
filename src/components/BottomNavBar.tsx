@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Zap, Lightbulb, Wrench } from 'lucide-react';
+import { Home, Search, Zap, Wrench } from 'lucide-react';
 import { ActiveTab } from '../types';
 
 interface BottomNavBarProps {
@@ -14,18 +14,17 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   recloserCount = 0
 }) => {
   return (
-    <nav 
+    <nav
       aria-label="เมนูหลักด้านล่าง"
       className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/90 pt-1.5 pb-[max(env(safe-area-inset-bottom),0.5rem)] px-1.5 max-w-md w-full mx-auto shadow-2xl transition-all"
     >
-      <div className="grid grid-cols-5 gap-0.5 items-center">
-        
+      <div className="grid grid-cols-4 gap-1 items-center">
         {/* TAB 1: HOME */}
         <button
           id="tab-home"
           type="button"
           onClick={() => onTabChange('home')}
-          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-0.5 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
+          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-1 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
             activeTab === 'home'
               ? 'text-purple-300 bg-purple-500/20 border border-purple-400/40 shadow-lg shadow-purple-950/60'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
@@ -37,7 +36,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-purple-400 rounded-full animate-pulse ring-2 ring-slate-950" />
             )}
           </div>
-          <span className={`text-[9.5px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'home' ? 'text-purple-200 font-black' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'home' ? 'text-purple-200 font-black' : 'text-slate-400'}`}>
             หน้าแรก
           </span>
         </button>
@@ -47,7 +46,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
           id="tab-search-consumer"
           type="button"
           onClick={() => onTabChange('search')}
-          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-0.5 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
+          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-1 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
             activeTab === 'search'
               ? 'text-cyan-300 bg-cyan-500/20 border border-cyan-400/40 shadow-lg shadow-cyan-950/60'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
@@ -59,61 +58,39 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-cyan-400 rounded-full animate-pulse ring-2 ring-slate-950" />
             )}
           </div>
-          <span className={`text-[9.5px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'search' ? 'text-cyan-200 font-black' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'search' ? 'text-cyan-200 font-black' : 'text-slate-400'}`}>
             ค้นหาพิกัด
           </span>
         </button>
 
-        {/* TAB 3: STREETLIGHT SURVEY (สำรวจโคมไฟ) */}
-        <button
-          id="tab-streetlight"
-          type="button"
-          onClick={() => onTabChange('streetlight')}
-          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-0.5 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
-            activeTab === 'streetlight'
-              ? 'text-amber-300 bg-amber-500/20 border border-amber-400/40 shadow-lg shadow-amber-950/60'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
-          }`}
-        >
-          <div className="relative">
-            <Lightbulb className={`w-4 h-4 ${activeTab === 'streetlight' ? 'text-amber-300 scale-110' : 'text-slate-400'} transition-transform`} />
-            {activeTab === 'streetlight' && (
-              <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse ring-2 ring-slate-950" />
-            )}
-          </div>
-          <span className={`text-[9.5px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'streetlight' ? 'text-amber-200 font-black' : 'text-slate-400'}`}>
-            สำรวจโคมไฟ
-          </span>
-        </button>
-
-        {/* TAB 4: PATROL WORK */}
+        {/* TAB 3: PATROL WORK */}
         <button
           id="tab-patrol-work"
           type="button"
           onClick={() => onTabChange('patrol_work')}
-          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-0.5 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
-            activeTab === 'patrol_work' || activeTab === 'recloser_work'
+          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-1 rounded-2xl transition-all cursor-pointer select-none active:scale-95 ${
+            activeTab === 'patrol_work'
               ? 'text-amber-300 bg-amber-500/20 border border-amber-400/40 shadow-lg shadow-amber-950/60'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
           }`}
         >
           <div className="relative">
-            <Wrench className={`w-4 h-4 ${activeTab === 'patrol_work' || activeTab === 'recloser_work' ? 'text-amber-300 scale-110' : 'text-slate-400'} transition-transform`} />
-            {(activeTab === 'patrol_work' || activeTab === 'recloser_work') && (
+            <Wrench className={`w-4 h-4 ${activeTab === 'patrol_work' ? 'text-amber-300 scale-110' : 'text-slate-400'} transition-transform`} />
+            {activeTab === 'patrol_work' && (
               <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse ring-2 ring-slate-950" />
             )}
           </div>
-          <span className={`text-[9.5px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'patrol_work' || activeTab === 'recloser_work' ? 'text-amber-200 font-black' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'patrol_work' ? 'text-amber-200 font-black' : 'text-slate-400'}`}>
             Patrol Work
           </span>
         </button>
 
-        {/* TAB 5: RECLOSER LOGS */}
+        {/* TAB 4: RECLOSER LOGS */}
         <button
           id="tab-recloser"
           type="button"
           onClick={() => onTabChange('recloser')}
-          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-0.5 rounded-2xl transition-all cursor-pointer select-none active:scale-95 relative ${
+          className={`flex flex-col items-center justify-center min-h-[46px] py-1 px-1 rounded-2xl transition-all cursor-pointer select-none active:scale-95 relative ${
             activeTab === 'recloser'
               ? 'text-orange-300 bg-orange-500/20 border border-orange-400/40 shadow-lg shadow-orange-950/60'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
@@ -127,13 +104,11 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               </span>
             )}
           </div>
-          <span className={`text-[9.5px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'recloser' ? 'text-orange-200 font-black' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-bold mt-1 tracking-tight truncate max-w-full ${activeTab === 'recloser' ? 'text-orange-200 font-black' : 'text-slate-400'}`}>
             จด Recloser
           </span>
         </button>
-
       </div>
     </nav>
   );
 };
-

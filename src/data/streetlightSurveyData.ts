@@ -1514,3 +1514,8 @@ export const STREETLIGHT_TRANSFORMERS: StreetlightTransformer[] = [
 export const STREETLIGHT_VILLAGES: string[] = Array.from(
   new Set(STREETLIGHT_TRANSFORMERS.map((t) => t.village))
 ).sort((a, b) => a.localeCompare(b, "th"));
+
+export const STREETLIGHT_KVAS: number[] = Array.from(
+  new Set(STREETLIGHT_TRANSFORMERS.map((t) => t.kva))
+).sort((a, b) => a - b);
+

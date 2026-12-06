@@ -1,18 +1,18 @@
 {
   "entities": {
-    "StreetlightSurveyStatus": {
-      "title": "StreetlightSurveyStatus",
-      "description": "Status record for a streetlight transformer survey",
+    "RecloserWorkStatus": {
+      "title": "RecloserWorkStatus",
+      "description": "Patrol Work status record for a distribution transformer",
       "type": "object",
       "properties": {
         "peano": {
           "type": "string",
-          "description": "PEA transformer number (e.g., 65-069274)"
+          "description": "PEA transformer number (e.g., 20-001352)"
         },
         "status": {
           "type": "string",
-          "description": "Survey status",
-          "enum": ["สำรวจแล้ว", "กำลังดำเนินการ", "ยังไม่สำรวจ"]
+          "description": "Patrol work status",
+          "enum": ["ยังไม่ดำเนินการ", "กำลังดำเนินการ", "รอนำเข้าระบบ", "ดำเนินการเสร็จสิ้น"]
         },
         "updatedAt": {
           "type": "number",
@@ -60,6 +60,7 @@
         "currentC": { "type": "number" },
         "currentG": { "type": "number" },
         "notes": { "type": "string" },
+        "recorderName": { "type": "string" },
         "createdAt": {
           "type": "number",
           "description": "Creation timestamp in milliseconds"
@@ -69,13 +70,17 @@
     }
   },
   "firestore": {
-    "/streetlight_surveys/{peano}": {
-      "schema": "StreetlightSurveyStatus",
-      "description": "Real-time survey status for each transformer, synced across all field technicians"
+    "/recloser_work/{peano}": {
+      "schema": "RecloserWorkStatus",
+      "description": "Real-time Patrol Work status for each transformer, synced across all field technicians"
+    },
+    "/patrol_work/{peano}": {
+      "schema": "RecloserWorkStatus",
+      "description": "Patrol Work status mirror collection"
     },
     "/recloser_logs/{logId}": {
       "schema": "RecloserLog",
-      "description": "Recloser logs and historical operation records, synced on startup and save"
+      "description": "Recloser logs and historical operation records, synced in real-time"
     }
   }
 }

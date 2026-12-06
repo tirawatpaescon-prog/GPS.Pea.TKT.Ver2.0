@@ -1,15 +1,18 @@
 /**
  * Background Keep-Alive & Mobile Session Retention
- * 
+ *
  * Features:
  * 1. Screen WakeLock API: keeps the screen on while operating in the field.
  * 2. Background Web Worker Heartbeat: prevents aggressive browser tab freezing when switching apps.
- * 3. Page Lifecycle API: safely preserves and restores state on visibilitychange / pageshow / resume.
+ * 3. Page Lifecycle API: safely preserves and restores WakeLock on visibilitychange / pageshow.
  */
 
 let wakeLockSentinel: any = null;
 let heartbeatWorker: Worker | null = null;
-let heartbeatInterval: any = null;
+let heartbeatWorkerUrl: string | null = null;
+let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+let visibilityHandler: (() => void) | null = null;
+let pageShowHandler: ((e: PageTransitionEvent) => void) | null = null;
 
 /**
  * Request Screen WakeLock (keeps phone screen awake during field operations)
@@ -27,8 +30,7 @@ export async function requestWakeLock(): Promise<boolean> {
       wakeLockSentinel = null;
     });
     return true;
-  } catch (err) {
-    // Wake lock might be rejected if battery is low or not focused
+  } catch {
     return false;
   }
 }
@@ -46,13 +48,11 @@ export async function releaseWakeLock() {
 }
 
 /**
- * Start background keep-alive heartbeat via lightweight Web Worker & Audio context fallback
- * to extend background retention when switching between LINE, Camera, Maps and GPS.Pea.TKT
+ * Start background keep-alive heartbeat via lightweight Web Worker
  */
 export function startBackgroundHeartbeat() {
   if (typeof window === 'undefined') return;
 
-  // 1. Web Worker Heartbeat (runs independently of main thread throttling)
   if (!heartbeatWorker && typeof Worker !== 'undefined') {
     try {
       const workerBlob = new Blob(
@@ -63,7 +63,7 @@ export function startBackgroundHeartbeat() {
               if (timer) clearInterval(timer);
               timer = setInterval(() => {
                 self.postMessage('ping');
-              }, 15000); // 15 seconds heartbeat
+              }, 15000);
             } else if (e.data === 'stop') {
               if (timer) clearInterval(timer);
               timer = null;
@@ -72,23 +72,21 @@ export function startBackgroundHeartbeat() {
         ],
         { type: 'application/javascript' }
       );
-      const blobUrl = URL.createObjectURL(workerBlob);
-      heartbeatWorker = new Worker(blobUrl);
+      heartbeatWorkerUrl = URL.createObjectURL(workerBlob);
+      heartbeatWorker = new Worker(heartbeatWorkerUrl);
 
       heartbeatWorker.onmessage = () => {
-        // Keep timestamp updated in sessionStorage to verify session continuity
         try {
           sessionStorage.setItem('pea_last_heartbeat', Date.now().toString());
         } catch {}
       };
 
       heartbeatWorker.postMessage('start');
-    } catch (e) {
-      console.warn('[KeepAlive] Worker heartbeat fallback to interval', e);
+    } catch {
+      // Fallback handled by interval below
     }
   }
 
-  // 2. Main thread fallback interval
   if (!heartbeatInterval) {
     heartbeatInterval = setInterval(() => {
       try {
@@ -97,30 +95,32 @@ export function startBackgroundHeartbeat() {
     }, 20000);
   }
 
-  // 3. Keep WakeLock active when page is visible
   requestWakeLock();
 
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') {
-      requestWakeLock();
-      try {
-        sessionStorage.setItem('pea_last_resumed', Date.now().toString());
-      } catch {}
-    }
-  };
+  if (!visibilityHandler) {
+    visibilityHandler = () => {
+      if (document.visibilityState === 'visible') {
+        requestWakeLock();
+        try {
+          sessionStorage.setItem('pea_last_resumed', Date.now().toString());
+        } catch {}
+      }
+    };
+    document.addEventListener('visibilitychange', visibilityHandler);
+  }
 
-  const handlePageShow = (e: PageTransitionEvent) => {
-    if (e.persisted) {
-      requestWakeLock();
-    }
-  };
-
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('pageshow', handlePageShow);
+  if (!pageShowHandler) {
+    pageShowHandler = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        requestWakeLock();
+      }
+    };
+    window.addEventListener('pageshow', pageShowHandler);
+  }
 }
 
 /**
- * Stop background heartbeat when cleaning up
+ * Stop background heartbeat and clean up listeners/object URLs
  */
 export function stopBackgroundHeartbeat() {
   if (heartbeatWorker) {
@@ -130,9 +130,23 @@ export function stopBackgroundHeartbeat() {
     } catch {}
     heartbeatWorker = null;
   }
+  if (heartbeatWorkerUrl) {
+    try {
+      URL.revokeObjectURL(heartbeatWorkerUrl);
+    } catch {}
+    heartbeatWorkerUrl = null;
+  }
   if (heartbeatInterval) {
     clearInterval(heartbeatInterval);
     heartbeatInterval = null;
+  }
+  if (visibilityHandler) {
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    visibilityHandler = null;
+  }
+  if (pageShowHandler) {
+    window.removeEventListener('pageshow', pageShowHandler);
+    pageShowHandler = null;
   }
   releaseWakeLock();
 }

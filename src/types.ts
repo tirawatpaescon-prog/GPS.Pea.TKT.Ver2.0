@@ -9,7 +9,6 @@ export interface CompactFields {
   meter: string;
   phone: string;
   route: string;
-  otherFields: { key: string; val: string }[];
 }
 
 export interface IndexedRecord {
@@ -19,14 +18,17 @@ export interface IndexedRecord {
   rowNameAddrNorm: string;
   rowAddressNorm: string;
   rowAddressSkel: string;
+  rawAddrNorm: string;
   rawSearchStr: string;
   pureMeterDigits: string;
   pureCaDigits: string;
   fullNameSkel: string;
   rowNameAddrSkel: string;
-  cleanFullName?: string;
-  nameTokens?: string[];
-  addrTokens?: string[];
+  cleanFullName: string;
+  fullNameLower: string;
+  nameTokens: string[];
+  nameTokenSkels: string[];
+  addrTokens: string[];
   lat: string | null;
   lon: string | null;
   compactFields: CompactFields;
@@ -43,9 +45,9 @@ export interface ChatMessage {
 }
 
 export interface HouseQueryParams {
-  rawHouseNumber?: string; // e.g. "12/3", "5", "105/2"
-  rawMooNumber?: string;   // e.g. "1", "10"
-  textTerms: string[];     // other words e.g. ["ต.ท่าทอง"]
+  rawHouseNumber?: string;
+  rawMooNumber?: string;
+  textTerms: string[];
   hasAnyCriteria: boolean;
 }
 
@@ -80,9 +82,7 @@ export interface RecloserLog {
   createdAt: number;
 }
 
-export type ActiveTab = 'home' | 'search' | 'streetlight' | 'patrol_work' | 'recloser' | 'recloser_work';
-
-export type StreetlightSurveyStatusType = 'สำรวจแล้ว' | 'กำลังดำเนินการ' | 'ยังไม่สำรวจ';
+export type ActiveTab = 'home' | 'search' | 'patrol_work' | 'recloser';
 
 export type PatrolWorkStatusType = 'ยังไม่ดำเนินการ' | 'กำลังดำเนินการ' | 'รอนำเข้าระบบ' | 'ดำเนินการเสร็จสิ้น';
 export type RecloserWorkStatusType = PatrolWorkStatusType;

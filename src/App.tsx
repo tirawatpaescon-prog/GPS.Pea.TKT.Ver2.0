@@ -1,12 +1,19 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Papa from 'papaparse';
-import { SplashScreen } from './components/SplashScreen';
+import { BottomNavBar } from './components/BottomNavBar';
 import { HomeTab } from './components/HomeTab';
-import { StreetlightTab } from './components/StreetlightTab';
+import { SplashScreen } from './components/SplashScreen';
 import { RecloserWorkTab } from './components/RecloserWorkTab';
 import { RecloserTab } from './components/RecloserTab';
-import { BottomNavBar } from './components/BottomNavBar';
-import { ActiveTab, RecloserLog } from './types';
+import {
+  ActiveTab,
+  ChatMessage,
+  CompactFields,
+  HouseQueryParams,
+  IndexedRecord,
+  PeaRecord,
+  RecloserLog
+} from './types';
 import { startBackgroundHeartbeat, stopBackgroundHeartbeat } from './lib/backgroundKeepAlive';
 import {
   fetchRecloserLogsFromFirestore,
@@ -15,19 +22,19 @@ import {
   deleteBatchRecloserLogsFromFirestore,
   subscribeToRecloserLogs
 } from './lib/firebase';
-import { 
-  User, 
-  Home, 
-  Share2, 
-  WifiOff, 
-  Map, 
-  Copy, 
-  Sun, 
-  Moon, 
-  CloudDownload, 
-  CheckCircle2, 
-  Send, 
-  Sparkles, 
+import {
+  User,
+  Home,
+  Share2,
+  WifiOff,
+  Map,
+  Copy,
+  Sun,
+  Moon,
+  CloudDownload,
+  CheckCircle2,
+  Send,
+  Sparkles,
   Trash2,
   Search,
   History,
@@ -39,54 +46,16 @@ import {
   ExternalLink,
   Filter,
   Zap,
-  Lightbulb,
   Wrench
 } from 'lucide-react';
 
 import peaBotMascotImg from './assets/images/pea_bot_mascot_1786454271309.jpg';
 
-export interface PeaRecord {
-  [key: string]: string;
-}
+export type { PeaRecord, CompactFields, IndexedRecord, ChatMessage, HouseQueryParams };
 
-export interface CompactFields {
-  fullName: string;
-  address: string;
-  ca: string;
-  meter: string;
-  phone: string;
-  route: string;
-  otherFields: { key: string; val: string }[];
-}
+const CSV_URL = '/assets/aistudio/Data_GPS_PEATKT_Update_6.12.69_1d9f4a00.csv';
 
-export interface IndexedRecord {
-  record: PeaRecord;
-  rowMeterLower: string;
-  rowCaLower: string;
-  rowNameAddrNorm: string;
-  rowAddressNorm: string;
-  rowAddressSkel: string;
-  rawSearchStr: string;
-  pureMeterDigits: string;
-  pureCaDigits: string;
-  fullNameSkel: string;
-  rowNameAddrSkel: string;
-  lat: string | null;
-  lon: string | null;
-  compactFields: CompactFields;
-  matchScore?: number;
-}
-
-export interface ChatMessage {
-  id: string;
-  sender: 'user' | 'ai';
-  text: string;
-  timestamp: string;
-  results?: IndexedRecord[];
-  extractedSummary?: string;
-}
-
-const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTsS3z2NT8lcdKRYE40bo1rPVIyc7EGJ0Hz5GkpWBD8STIpNzQS13sZAXSXn-1S90TWahJWLN2C_7Uj/pub?gid=1960280238&single=true&output=csv';
+const VALID_TABS: ReadonlyArray<string> = ['home', 'search', 'patrol_work', 'recloser_work', 'recloser'];
 
 // Convert Thai digits (๐-๙) to Arabic digits (0-9)
 export const convertThaiDigitsToArabic = (text: string): string => {
@@ -106,38 +75,24 @@ const normalizeThaiAddress = (text: string): string => {
   s = s.replace(/ถนน\s*/g, 'ถ.');
   s = s.replace(/ซอย\s*/g, 'ซ.');
 
-  s = s.replace(/\s+/g, ' ').trim();
-  return s;
+  return s.replace(/\s+/g, ' ').trim();
 };
-
-// Structured House / Moo Query Parameters
-export interface HouseQueryParams {
-  rawHouseNumber?: string; // e.g. "12/3", "5", "105/2"
-  rawMooNumber?: string;   // e.g. "1", "10"
-  textTerms: string[];     // other words e.g. ["ต.ท่าทอง"]
-  hasAnyCriteria: boolean;
-}
 
 // Parse house address search query into strictly typed components
 export const parseHouseAddressQuery = (queryText: string): HouseQueryParams => {
   let cleaned = convertThaiDigitsToArabic(queryText.trim());
-  
-  // Remove search command prefix words
   cleaned = cleaned.replace(/^(บ้านเลขที่|เลขที่บ้าน|เลขที่|บ้าน|ที่อยู่)\s*/gi, '');
   cleaned = normalizeThaiAddress(cleaned);
 
   let rawMooNumber: string | undefined;
-  // Match and extract Moo: e.g. ม.1, หมู่ 1, หมู่ที่ 1, ม 1, หมู่01
   const mooMatch = cleaned.match(/(?:หมู่บ้าน|หมู่ที่|หมู่|ม\.|ม)\s*0*(\d+)/i);
   if (mooMatch) {
     rawMooNumber = String(parseInt(mooMatch[1], 10));
-    // Remove the moo part from cleaned text to isolate house number & other terms
     cleaned = cleaned.replace(mooMatch[0], ' ');
   }
 
   let rawHouseNumber: string | undefined;
-  // Match house number with optional slashes: e.g. "12/3", "12/3/1", "105", "5"
-  const houseNumMatch = cleaned.match(/(?:^|\s|[^\d\/])(\d+(?:\/\d+)+|\d+)(?:$|\s|[^\d\/])/);
+  const houseNumMatch = cleaned.match(/(?:^|\s|[^\d/])(\d+(?:\/\d+)+|\d+)(?:$|\s|[^\d/])/);
   if (houseNumMatch) {
     rawHouseNumber = houseNumMatch[1];
     cleaned = cleaned.replace(houseNumMatch[1], ' ');
@@ -156,38 +111,43 @@ export const parseHouseAddressQuery = (queryText: string): HouseQueryParams => {
   };
 };
 
-// Verify 100% exact numerical match for house numbers and moo
-export const isExactHouseMatch = (item: IndexedRecord, parsed: HouseQueryParams): boolean => {
+interface CompiledHouseMatcher {
+  parsed: HouseQueryParams;
+  houseRegex: RegExp | null;
+  mooRegex: RegExp | null;
+}
+
+const compileHouseMatcher = (parsed: HouseQueryParams): CompiledHouseMatcher => {
+  const houseRegex = parsed.rawHouseNumber
+    ? new RegExp(
+        `(?<![\\d/])${parsed.rawHouseNumber.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(?![\\d/])`,
+        'i'
+      )
+    : null;
+  const mooRegex = parsed.rawMooNumber
+    ? new RegExp(`(?:ม\\.|หมู่ที่|หมู่|ม)\\s*0*${parsed.rawMooNumber}(?!\\d)`, 'i')
+    : null;
+  return { parsed, houseRegex, mooRegex };
+};
+
+const isExactHouseMatchFast = (item: IndexedRecord, matcher: CompiledHouseMatcher): boolean => {
+  const { parsed, houseRegex, mooRegex } = matcher;
   if (!parsed.hasAnyCriteria) return false;
 
-  const rawAddr = (item.compactFields.address || item.rowAddressNorm || item.record['ที่อยู่'] || item.rawSearchStr || '');
-  const normAddr = normalizeThaiAddress(convertThaiDigitsToArabic(rawAddr)).toLowerCase();
+  const normAddr = item.rawAddrNorm;
 
-  // 1. Strict Exact House Number Match
-  // Must NOT be preceded or followed by any digit or slash (preventing 12 matching 12/3, 5 matching 50, 12/3 matching 112/3)
-  if (parsed.rawHouseNumber) {
-    const escaped = parsed.rawHouseNumber.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-    const houseRegex = new RegExp(`(?<![\\d\\/])${escaped}(?![\\d\\/])`, 'i');
-    if (!houseRegex.test(normAddr)) {
-      return false;
-    }
+  if (houseRegex && !houseRegex.test(normAddr)) {
+    return false;
   }
 
-  // 2. Strict Exact Moo Number Match
-  // Must NOT match e.g. ม.10 or ม.11 when looking for ม.1
-  if (parsed.rawMooNumber) {
-    const mooNum = parsed.rawMooNumber;
-    const mooRegex = new RegExp(`(?:ม\\.|หมู่ที่|หมู่|ม)\\s*0*${mooNum}(?!\\d)`, 'i');
-    if (!mooRegex.test(normAddr)) {
-      return false;
-    }
+  if (mooRegex && !mooRegex.test(normAddr)) {
+    return false;
   }
 
-  // 3. Strict Text/Location tokens (if specified e.g. Tambon/Amphoe)
   if (parsed.textTerms.length > 0) {
-    const fullSearchStr = (normAddr + ' ' + (item.rowNameAddrNorm || '')).toLowerCase();
-    for (const term of parsed.textTerms) {
-      if (!fullSearchStr.includes(term)) {
+    for (let i = 0; i < parsed.textTerms.length; i++) {
+      const term = parsed.textTerms[i];
+      if (!normAddr.includes(term) && !item.rowNameAddrNorm.includes(term)) {
         return false;
       }
     }
@@ -196,7 +156,11 @@ export const isExactHouseMatch = (item: IndexedRecord, parsed: HouseQueryParams)
   return true;
 };
 
-// Strip Thai name prefixes (นาย, นาง, นางสาว, น.ส., etc.)
+// Public helper kept for API compatibility
+export const isExactHouseMatch = (item: IndexedRecord, parsed: HouseQueryParams): boolean => {
+  return isExactHouseMatchFast(item, compileHouseMatcher(parsed));
+};
+
 const stripThaiNamePrefix = (name: string): string => {
   if (!name) return '';
   return name
@@ -205,78 +169,38 @@ const stripThaiNamePrefix = (name: string): string => {
     .trim();
 };
 
-// Phonetic & Vowel-insensitive Thai skeleton generator
 const getThaiPhoneticSkeleton = (text: string): string => {
   if (!text) return '';
   let s = text.toLowerCase();
-  
-  // Remove tone marks and garun (่ ้ ๊ ๋ ็ ์)
   s = s.replace(/[\u0E48-\u0E4C]/g, '');
-  
-  // Unify interchangeable Thai vowels (ิ ี ึ ื -> ิ, ุ ู -> ุ, ะ า ำ -> ะ, เ แ โ ใ ไ -> เ)
   s = s.replace(/[ิีึื]/g, 'ิ');
   s = s.replace(/[ุู]/g, 'ุ');
   s = s.replace(/[ะาำ]/g, 'ะ');
   s = s.replace(/[เแโใไ]/g, 'เ');
-  
   return s;
 };
 
-// Fast Levenshtein distance calculation
-const getLevenshteinDistance = (a: string, b: string): number => {
-  const m = a.length;
-  const n = b.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-
-  let row = Array.from({ length: n + 1 }, (_, i) => i);
-  let nextRow = new Array(n + 1);
-
-  for (let i = 1; i <= m; i++) {
-    nextRow[0] = i;
-    const charA = a[i - 1];
-    for (let j = 1; j <= n; j++) {
-      const cost = charA === b[j - 1] ? 0 : 1;
-      nextRow[j] = Math.min(
-        row[j] + 1,
-        nextRow[j - 1] + 1,
-        row[j - 1] + cost
-      );
-    }
-    for (let k = 0; k <= n; k++) {
-      row[k] = nextRow[k];
-    }
-  }
-
-  return row[n];
-};
-
-// Calculate Thai similarity score with precomputed skeletons
 const calculateThaiSimilarity = (
-  query: string,
-  fullName: string,
-  normRowText: string,
-  fSkel: string,
-  rowSkel: string
+  qNorm: string,
+  qSkel: string,
+  qFirstChar: string,
+  qTokens: string[],
+  qTokenSkels: string[],
+  item: IndexedRecord
 ): number => {
-  if (!query) return 0;
-  const qNorm = query.toLowerCase().trim();
-  const fNorm = (fullName || '').toLowerCase().trim();
-  const rowNorm = (normRowText || '').toLowerCase().trim();
+  if (!qNorm) return 0;
+  const fNorm = item.fullNameLower;
+  const rowNorm = item.rowNameAddrNorm;
 
-  // 1. Direct exact substring match -> 100%
   if (fNorm.includes(qNorm) || rowNorm.includes(qNorm)) {
     return 100;
   }
 
-  // Fast pre-check: if query first character is completely absent, skip
-  const firstChar = qNorm.charAt(0);
-  if (firstChar && !fNorm.includes(firstChar) && !rowNorm.includes(firstChar)) {
+  if (qFirstChar && !fNorm.includes(qFirstChar) && !rowNorm.includes(qFirstChar)) {
     return 0;
   }
 
-  // 2. Thai Phonetic / Vowel Skeleton Comparison for full query string
-  const qSkel = getThaiPhoneticSkeleton(qNorm);
+  const fSkel = item.fullNameSkel;
   if (qSkel.length >= 3 && fSkel.length >= 3) {
     if (fSkel === qSkel) return 99;
     if (fSkel.includes(qSkel)) {
@@ -285,194 +209,260 @@ const calculateThaiSimilarity = (
     }
   }
 
-  // 3. Multi-token comparison: EVERY query token must match a token in fullName!
-  const qTokens = qNorm.split(/\s+/).filter(Boolean);
-  const fTokens = stripThaiNamePrefix(fNorm).split(/\s+/).filter(Boolean);
-
+  const fTokens = item.nameTokens;
+  const fTokenSkels = item.nameTokenSkels;
   if (qTokens.length === 0 || fTokens.length === 0) return 0;
 
   let totalMatchedScore = 0;
 
-  for (const qTok of qTokens) {
-    if (qTok.length < 2) return 0; // Skip noisy 1-character tokens
-    const qTokSkel = getThaiPhoneticSkeleton(qTok);
+  for (let i = 0; i < qTokens.length; i++) {
+    const qTok = qTokens[i];
+    if (qTok.length < 2) return 0;
+    const qTokSkel = qTokenSkels[i];
 
     let bestTokScore = 0;
 
-    for (const fTok of fTokens) {
-      const fTokSkel = getThaiPhoneticSkeleton(fTok);
+    for (let j = 0; j < fTokens.length; j++) {
+      const fTok = fTokens[j];
+      const fTokSkel = fTokenSkels[j];
 
-      // Exact match
       if (fTok === qTok) {
-        bestTokScore = Math.max(bestTokScore, 100);
-        continue;
+        bestTokScore = 100;
+        break;
       }
-      // Prefix match (e.g. "นน" starts "นนทบุรี", "นนทะบุตร")
       if (qTok.length >= 2 && fTok.startsWith(qTok)) {
-        bestTokScore = Math.max(bestTokScore, 98);
+        if (98 > bestTokScore) bestTokScore = 98;
         continue;
       }
-      // Substring match only if length >= 3
       if (qTok.length >= 3 && fTok.includes(qTok)) {
-        bestTokScore = Math.max(bestTokScore, 96);
+        if (96 > bestTokScore) bestTokScore = 96;
         continue;
       }
-      // Phonetic skeleton match
       if (qTokSkel.length >= 3 && fTokSkel.length >= 3) {
         if (fTokSkel === qTokSkel) {
-          bestTokScore = Math.max(bestTokScore, 96);
+          if (96 > bestTokScore) bestTokScore = 96;
         } else if (fTokSkel.startsWith(qTokSkel)) {
-          bestTokScore = Math.max(bestTokScore, 95);
+          if (95 > bestTokScore) bestTokScore = 95;
         }
       }
     }
 
-    // CRITICAL: If ANY query token cannot be matched, whole query fails!
-    if (bestTokScore === 0) {
-      return 0;
-    }
-
+    if (bestTokScore === 0) return 0;
     totalMatchedScore += bestTokScore;
   }
 
   return Math.round(totalMatchedScore / qTokens.length);
 };
 
-// Resolve latitude & longitude
-const resolveCoordinates = (record: PeaRecord) => {
-  let lat: string | null = null;
-  let lon: string | null = null;
+interface DetectedSchema {
+  allKeys: string[];
+  latKeys: string[];
+  lonKeys: string[];
+  fallbackLatKeys: string[];
+  fallbackLonKeys: string[];
+  fullNameKeys: string[];
+  prefixKeys: string[];
+  firstNameKeys: string[];
+  lastNameKeys: string[];
+  titleKeys: string[];
+  addressKeys: string[];
+  structuredAddressKeys: string[];
+  caKeys: string[];
+  meterKeys: string[];
+  phoneKeys: string[];
+  routeKeys: string[];
+  meterSearchKeys: string[];
+  caSearchKeys: string[];
+  otherNameAddrKeys: string[];
+}
 
-  for (const [key, value] of Object.entries(record)) {
-    const normKey = key.toLowerCase().trim();
-    const valStr = value?.toString().trim();
-    if (!valStr) continue;
-
-    if (
-      normKey === 'lat' || normKey === 'latitude' || normKey.includes('ละติจูด') ||
-      normKey === 'y' || normKey.includes('พิกัด y') || normKey.includes('latitude_y')
-    ) {
-      if (!isNaN(parseFloat(valStr))) lat = valStr;
-    }
-
-    if (
-      normKey === 'lon' || normKey === 'lng' || normKey === 'longitude' ||
-      normKey.includes('ลองจิจูด') || normKey === 'x' || normKey.includes('พิกัด x') ||
-      normKey.includes('longitude_x')
-    ) {
-      if (!isNaN(parseFloat(valStr))) lon = valStr;
-    }
-  }
-
-  if (!lat || !lon) {
-    for (const [key, value] of Object.entries(record)) {
-      const normKey = key.toLowerCase().trim();
-      const valStr = value?.toString().trim();
-      if (!valStr) continue;
-
-      if (!lat && (normKey.includes('lat') || normKey.includes('ละติ'))) {
-        if (!isNaN(parseFloat(valStr))) lat = valStr;
-      }
-      if (!lon && (normKey.includes('lon') || normKey.includes('lng') || normKey.includes('ลองจิ'))) {
-        if (!isNaN(parseFloat(valStr))) lon = valStr;
-      }
+const detectCsvSchema = (rows: PeaRecord[]): DetectedSchema => {
+  const keySet = new Set<string>();
+  const sampleLimit = Math.min(rows.length, 5);
+  for (let i = 0; i < sampleLimit; i++) {
+    const keys = Object.keys(rows[i]);
+    for (let k = 0; k < keys.length; k++) {
+      keySet.add(keys[k]);
     }
   }
+  const allKeys = Array.from(keySet);
 
-  return { lat, lon };
-};
+  const latKeys: string[] = [];
+  const lonKeys: string[] = [];
+  const fallbackLatKeys: string[] = [];
+  const fallbackLonKeys: string[] = [];
+  const fullNameKeys: string[] = [];
+  const prefixKeys: string[] = [];
+  const firstNameKeys: string[] = [];
+  const lastNameKeys: string[] = [];
+  const titleKeys: string[] = [];
+  const addressKeys: string[] = [];
+  const structuredAddrMap: Record<string, string> = {};
+  const caKeys: string[] = [];
+  const meterKeys: string[] = [];
+  const phoneKeys: string[] = [];
+  const routeKeys: string[] = [];
+  const meterSearchKeys: string[] = [];
+  const caSearchKeys: string[] = [];
+  const otherNameAddrKeys: string[] = [];
 
-const getPrimaryTitle = (record: PeaRecord): string => {
-  const titleKeys = ['ชื่อ', 'ชื่อ-นามสกุล', 'ชื่อ - นามสกุล', 'ผู้ใช้ไฟ', 'name', 'customer', 'ชื่อผู้ใช้ไฟ', 'รายละเอียด'];
-  for (const key of titleKeys) {
-    const foundKey = Object.keys(record).find(k => k.toLowerCase().trim().includes(key));
-    if (foundKey && record[foundKey]) {
-      return record[foundKey];
-    }
-  }
-  return Object.values(record)[0] || 'ข้อมูลผู้ใช้ไฟฟ้า PEA';
-};
+  const titleCandidates = ['ชื่อ-นามสกุล', 'ชื่อ - นามสกุล ที่อยู่', 'ชื่อ - นามสกุล', 'ผู้ใช้ไฟ', 'customer', 'ชื่อผู้ใช้ไฟ', 'รายละเอียด'];
 
-const extractCompactFields = (record: PeaRecord): CompactFields => {
-  let fullName = '';
-  let firstName = '';
-  let lastName = '';
-  let addressParts: string[] = [];
-  let ca = '';
-  let meter = '';
-  let phone = '';
-  let route = '';
-  let otherFields: { key: string; val: string }[] = [];
-
-  for (const [key, val] of Object.entries(record)) {
-    if (!val) continue;
-    const v = String(val).trim();
-    if (!v) continue;
+  for (const key of allKeys) {
     const kNorm = key.toLowerCase().trim();
 
+    const isExactLat =
+      kNorm === 'lat' ||
+      kNorm === 'latitude' ||
+      kNorm.includes('ละติจูด') ||
+      kNorm === 'y' ||
+      kNorm.includes('พิกัด y') ||
+      kNorm.includes('latitude_y');
+    const isExactLon =
+      kNorm === 'lon' ||
+      kNorm === 'lng' ||
+      kNorm === 'longitude' ||
+      kNorm.includes('ลองจิจูด') ||
+      kNorm === 'x' ||
+      kNorm.includes('พิกัด x') ||
+      kNorm.includes('longitude_x');
+
+    if (isExactLat) latKeys.push(key);
+    else if (kNorm.includes('lat') || kNorm.includes('ละติ')) fallbackLatKeys.push(key);
+
+    if (isExactLon) lonKeys.push(key);
+    else if (kNorm.includes('lon') || kNorm.includes('lng') || kNorm.includes('ลองจิ')) fallbackLonKeys.push(key);
+
+    const isCoord = isExactLat || isExactLon;
+
     if (
-      kNorm.includes('ชื่อ-นามสกุล') || kNorm.includes('ชื่อนามสกุล') ||
-      kNorm.includes('ชื่อผู้ใช้ไฟ') || kNorm === 'name' || kNorm === 'fullname'
+      kNorm === 'ชื่อ-นามสกุล' ||
+      kNorm === 'ชื่อ - นามสกุล' ||
+      kNorm.includes('ชื่อนามสกุล') ||
+      kNorm.includes('ชื่อผู้ใช้ไฟ') ||
+      kNorm === 'name' ||
+      kNorm === 'fullname'
     ) {
-      fullName = v;
-    } else if (kNorm === 'ชื่อ' || kNorm.includes('first name') || kNorm === 'fname') {
-      firstName = v;
-    } else if (kNorm === 'นามสกุล' || kNorm.includes('last name') || kNorm === 'lname') {
-      lastName = v;
+      fullNameKeys.push(key);
+    } else if (kNorm === 'prefix' || kNorm === 'คำนำหน้า') {
+      prefixKeys.push(key);
+    } else if (kNorm === 'ชื่อ' || kNorm === 'customername' || kNorm.includes('first name') || kNorm === 'fname') {
+      firstNameKeys.push(key);
+    } else if (kNorm === 'นามสกุล' || kNorm === 'customersirname' || kNorm === 'customersurname' || kNorm.includes('last name') || kNorm === 'lname') {
+      lastNameKeys.push(key);
     } else if (
-      kNorm.includes('ที่อยู่') || kNorm.includes('บ้านเลขที่') || kNorm.includes('หมู่') ||
-      kNorm.includes('ตำบล') || kNorm.includes('อำเภอ') || kNorm.includes('address')
+      kNorm === 'addressno' ||
+      kNorm === 'moo' ||
+      kNorm === 'villagebuilding' ||
+      kNorm === 'tumbol' ||
+      kNorm === 'amphoe' ||
+      kNorm === 'changwat'
     ) {
-      addressParts.push(v);
+      structuredAddrMap[kNorm] = key;
     } else if (
-      kNorm.includes('ca') || kNorm.includes('บัญชี') || kNorm.includes('contract') ||
-      kNorm.includes('เลขผู้ใช้ไฟ') || kNorm.includes('รหัสคู่ค้า') || kNorm === 'bp' || kNorm === 'account'
+      kNorm !== 'ชื่อ - นามสกุล ที่อยู่' &&
+      (kNorm.includes('ที่อยู่') ||
+        kNorm.includes('บ้านเลขที่') ||
+        kNorm.includes('หมู่') ||
+        kNorm.includes('ตำบล') ||
+        kNorm.includes('อำเภอ') ||
+        kNorm.includes('address'))
     ) {
-      if (!ca) ca = v;
+      addressKeys.push(key);
     } else if (
-      kNorm.includes('meter') || kNorm.includes('เครื่องวัด') || kNorm.includes('มิเตอร์') || kNorm === 'pea meter'
+      kNorm.includes('ca') ||
+      kNorm.includes('บัญชี') ||
+      kNorm.includes('contract') ||
+      kNorm.includes('เลขผู้ใช้ไฟ') ||
+      kNorm.includes('รหัสคู่ค้า') ||
+      kNorm === 'bp' ||
+      kNorm === 'account'
     ) {
-      if (!meter) meter = v;
+      caKeys.push(key);
     } else if (
-      kNorm.includes('เบอร์') || kNorm.includes('โทร') || kNorm.includes('phone') ||
-      kNorm.includes('tel') || kNorm.includes('mobile')
+      kNorm.includes('meter') ||
+      kNorm.includes('เครื่องวัด') ||
+      kNorm.includes('มิเตอร์') ||
+      kNorm === 'pea meter'
     ) {
-      if (!phone) phone = v;
+      meterKeys.push(key);
     } else if (
-      kNorm.includes('สาย') || kNorm.includes('เส้นทาง') || kNorm.includes('route') ||
-      kNorm.includes('สายการอ่าน') || kNorm.includes('mr')
+      kNorm.includes('เบอร์') ||
+      kNorm.includes('โทร') ||
+      kNorm.includes('phone') ||
+      kNorm.includes('tel') ||
+      kNorm.includes('mobile')
     ) {
-      if (!route) route = v;
+      phoneKeys.push(key);
     } else if (
-      kNorm !== 'lat' && kNorm !== 'latitude' && !kNorm.includes('ละติจูด') &&
-      kNorm !== 'lon' && kNorm !== 'lng' && kNorm !== 'longitude' && !kNorm.includes('ลองจิจูด') &&
-      kNorm !== 'x' && kNorm !== 'y'
+      kNorm.includes('สาย') ||
+      kNorm.includes('เส้นทาง') ||
+      kNorm.includes('route') ||
+      kNorm.includes('สายการอ่าน') ||
+      kNorm.includes('mr')
     ) {
-      otherFields.push({ key, val: v });
+      routeKeys.push(key);
+    }
+
+    if (!isCoord) {
+      if (
+        kNorm.includes('meter') ||
+        kNorm.includes('เครื่องวัด') ||
+        kNorm.includes('มิเตอร์') ||
+        kNorm.includes('amp') ||
+        kNorm.includes('แอมป์') ||
+        kNorm.includes('serial') ||
+        kNorm.includes('มต') ||
+        kNorm === 'pea meter' ||
+        kNorm.includes('pea')
+      ) {
+        meterSearchKeys.push(key);
+      } else if (
+        kNorm.includes('ca') ||
+        kNorm.includes('บัญชี') ||
+        kNorm.includes('contract') ||
+        kNorm.includes('เลขผู้ใช้ไฟ') ||
+        kNorm.includes('รหัสคู่ค้า') ||
+        kNorm.includes('เลขคู่ค้า') ||
+        kNorm === 'bp' ||
+        kNorm === 'account'
+      ) {
+        caSearchKeys.push(key);
+      } else {
+        otherNameAddrKeys.push(key);
+      }
     }
   }
 
-  const uniqueAddressParts = Array.from(new Set(addressParts));
-  const cleanedParts = uniqueAddressParts.filter((part) => {
-    return !uniqueAddressParts.some((other) => other !== part && other.length > part.length && other.includes(part));
-  });
+  const structuredAddressKeys = ['addressno', 'moo', 'villagebuilding', 'tumbol', 'amphoe', 'changwat']
+    .map((k) => structuredAddrMap[k])
+    .filter(Boolean);
 
-  let address = cleanedParts.join(' ');
-
-  if (/จ\.|จังหวัด|อ\.|อำเภอ/.test(address)) {
-    address = address.replace(/(จ\.[^\s\d]+|จังหวัด[^\s\d]+)(\s+[\d\/\-\.\w]+)+$/, '$1');
+  for (const tc of titleCandidates) {
+    const match = allKeys.find((k) => k.toLowerCase().trim().includes(tc));
+    if (match && !titleKeys.includes(match)) titleKeys.push(match);
   }
 
-  const finalFullName = lastName ? `${firstName} ${lastName}` : firstName;
-
   return {
-    fullName: fullName || finalFullName || getPrimaryTitle(record),
-    address,
-    ca,
-    meter,
-    phone,
-    route,
-    otherFields
+    allKeys,
+    latKeys,
+    lonKeys,
+    fallbackLatKeys,
+    fallbackLonKeys,
+    fullNameKeys,
+    prefixKeys,
+    firstNameKeys,
+    lastNameKeys,
+    titleKeys,
+    addressKeys,
+    structuredAddressKeys,
+    caKeys,
+    meterKeys,
+    phoneKeys,
+    routeKeys,
+    meterSearchKeys,
+    caSearchKeys,
+    otherNameAddrKeys
   };
 };
 
@@ -480,9 +470,7 @@ const extractCompactFields = (record: PeaRecord): CompactFields => {
 // SUB-COMPONENTS (ISOLATED & MEMOIZED FOR MAXIMUM PERFORMANCE)
 // ----------------------------------------------------------------------
 
-// 1. Header Section
 const HeaderSection = React.memo(({
-  totalRecordsCount,
   loading,
   isSyncing,
   isDarkMode,
@@ -491,9 +479,8 @@ const HeaderSection = React.memo(({
   onForceSync,
   onClearChat,
   onShowSplash,
-  onToggleTheme,
+  onToggleTheme
 }: {
-  totalRecordsCount: number;
   loading: boolean;
   isSyncing: boolean;
   isDarkMode: boolean;
@@ -507,7 +494,7 @@ const HeaderSection = React.memo(({
   return (
     <header className="w-full max-w-md mx-auto mb-1.5 flex flex-col gap-1.5 shrink-0">
       <div className="bg-slate-900/95 border border-slate-800 rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 shadow-xl flex items-center justify-between gap-2">
-        <div 
+        <div
           onClick={() => onTabChange('home')}
           className="flex items-center gap-2 sm:gap-2.5 min-w-0 cursor-pointer group"
           title="แตะเพื่อกลับหน้าหลัก"
@@ -515,7 +502,7 @@ const HeaderSection = React.memo(({
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl border-2 border-sky-400 overflow-hidden shrink-0 shadow-md bg-slate-950 transform group-hover:scale-105 transition-all">
             <img src={peaBotMascotImg} alt="PEA Bot 3D" className="w-full h-full object-cover" />
           </div>
-          
+
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h1 className="text-sm sm:text-base font-black text-white tracking-tight font-display truncate">
@@ -528,8 +515,7 @@ const HeaderSection = React.memo(({
             <p className="text-[10px] font-bold text-slate-400 truncate">
               {activeTab === 'home' && 'ระบบงานภาคสนาม PEA.TKT'}
               {activeTab === 'search' && 'ค้นหาพิกัดผู้ใช้ไฟ'}
-              {activeTab === 'streetlight' && 'สำรวจโคมไฟส่องสว่าง (106 เครื่อง)'}
-              {(activeTab === 'patrol_work' || activeTab === 'recloser_work') && 'Patrol Work • ค้นหาตาม PEA หม้อแปลง'}
+              {activeTab === 'patrol_work' && 'Patrol Work • ค้นหาตาม PEA หม้อแปลง'}
               {activeTab === 'recloser' && 'บันทึกค่า Recloser (7 จุดหลัก)'}
             </p>
           </div>
@@ -574,78 +560,64 @@ const HeaderSection = React.memo(({
         </div>
       </div>
 
-      {/* TOP TAB SWITCHER PILLS (5 TABS) */}
-      <div className="grid grid-cols-5 gap-1 bg-slate-900/95 p-1 rounded-2xl border border-slate-800 text-[11px] font-bold shadow-inner">
+      {/* TOP TAB SWITCHER PILLS (4 TABS) */}
+      <div className="grid grid-cols-4 gap-1 bg-slate-900/95 p-1 rounded-2xl border border-slate-800 text-[11px] font-bold shadow-inner">
         <button
           type="button"
           onClick={() => onTabChange('home')}
-          className={`flex items-center justify-center gap-0.5 py-1.5 sm:py-2 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
             activeTab === 'home'
               ? 'bg-purple-600 text-white font-black shadow-md shadow-purple-600/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
           <Home className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">หน้าแรก</span>
+          <span className="truncate">หน้าหลัก</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('search')}
-          className={`flex items-center justify-center gap-0.5 py-1.5 sm:py-2 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
             activeTab === 'search'
               ? 'bg-cyan-500 text-slate-950 font-black shadow-md shadow-cyan-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
           <Search className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">ค้นหา</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onTabChange('streetlight')}
-          className={`flex items-center justify-center gap-0.5 py-1.5 sm:py-2 rounded-xl transition-all cursor-pointer select-none ${
-            activeTab === 'streetlight'
-              ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <Lightbulb className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">โคมไฟ</span>
+          <span className="truncate">ค้นหาผู้ใช้ไฟ</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('patrol_work')}
-          className={`flex items-center justify-center gap-0.5 py-1.5 sm:py-2 rounded-xl transition-all cursor-pointer select-none ${
-            activeTab === 'patrol_work' || activeTab === 'recloser_work'
+          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
+            activeTab === 'patrol_work'
               ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
           <Wrench className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Patrol</span>
+          <span className="truncate">Patrol Work</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('recloser')}
-          className={`flex items-center justify-center gap-0.5 py-1.5 sm:py-2 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
             activeTab === 'recloser'
               ? 'bg-orange-500 text-slate-950 font-black shadow-md shadow-orange-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
           <Zap className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">จด RC</span>
+          <span className="truncate">Recloser</span>
         </button>
       </div>
     </header>
   );
 });
 
-// 2. Sync Status Bar
 const SyncStatusBar = React.memo(({
   lastSyncFullDate,
   lastUpdated,
@@ -678,17 +650,16 @@ const SyncStatusBar = React.memo(({
   );
 });
 
-// 3. 3D Mascot Banner Component
-const PeaBot3DMascot = React.memo(({ isThinking }: { isThinking: boolean }) => {
+const PeaBot3DMascot = React.memo(({ isThinking, onClearChat }: { isThinking: boolean; onClearChat?: () => void }) => {
   return (
     <div className="bg-gradient-to-r from-purple-950/40 via-slate-900 to-indigo-950/40 border border-purple-500/20 rounded-xl p-2 mb-1 flex items-center gap-2 relative overflow-hidden shadow-xs backdrop-blur-sm group shrink-0">
       <div className={`absolute -right-6 -bottom-6 w-20 h-20 rounded-full blur-xl transition-all duration-500 ${isThinking ? 'bg-amber-500/30 animate-pulse scale-125' : 'bg-sky-500/10'}`} />
-      
+
       <div className="relative shrink-0">
         <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg overflow-hidden border transition-all duration-300 shadow-xs ${isThinking ? 'border-amber-400 animate-bounce' : 'border-sky-400/80 group-hover:scale-105'}`}>
-          <img 
-            src={peaBotMascotImg} 
-            alt="3D PEA Bot Mascot" 
+          <img
+            src={peaBotMascotImg}
+            alt="3D PEA Bot Mascot"
             className={`w-full h-full object-cover transition-all duration-300 ${isThinking ? 'brightness-110 contrast-125' : ''}`}
           />
         </div>
@@ -708,13 +679,23 @@ const PeaBot3DMascot = React.memo(({ isThinking }: { isThinking: boolean }) => {
           {isThinking ? 'กำลังสแกนหาพิกัดให้อยู่คร้าบ แป๊บเดียว...' : 'พิมพ์ CA, Meter หรือชื่อบ้านเลขที่ส่งมาได้เลยครับ'}
         </p>
       </div>
+
+      {onClearChat && (
+        <button
+          type="button"
+          onClick={onClearChat}
+          className="relative z-10 p-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-rose-400 rounded-lg border border-slate-700/80 transition-all cursor-pointer active:scale-95 shrink-0"
+          title="ล้างหน้าจอแชท"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
     </div>
   );
 });
 
-// Helper to generate the exact formatted text matching copy & share requirements
 export const formatPeaShareText = (fields: CompactFields, lat: string | null, lon: string | null): string => {
-  const mapsUrl = (lat && lon) ? `https://www.google.com/maps?q=${lat},${lon}` : '-';
+  const mapsUrl = lat && lon ? `https://www.google.com/maps?q=${lat},${lon}` : '-';
   return [
     `ชื่อ นามสกุล: ${fields.fullName || '-'}`,
     `ที่อยู่: ${fields.address || '-'}`,
@@ -724,7 +705,29 @@ export const formatPeaShareText = (fields: CompactFields, lat: string | null, lo
   ].join('\n');
 };
 
-// 4. Share Options Modal Component
+const copyTextToClipboard = (text: string, onDone: () => void) => {
+  if (!text) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(onDone).catch(() => {
+      const textArea = document.createElement('textarea');
+      textArea.value = text;
+      document.body.appendChild(textArea);
+      textArea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textArea);
+      onDone();
+    });
+  } else {
+    const textArea = document.createElement('textarea');
+    textArea.value = text;
+    document.body.appendChild(textArea);
+    textArea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textArea);
+    onDone();
+  }
+};
+
 interface ShareModalProps {
   item: { fields: CompactFields; lat: string | null; lon: string | null } | null;
   onClose: () => void;
@@ -737,48 +740,30 @@ const ShareModal = React.memo(({ item, onClose }: ShareModalProps) => {
 
   const { fields, lat, lon } = item;
   const shareText = formatPeaShareText(fields, lat, lon);
-  const mapsUrl = (lat && lon) ? `https://www.google.com/maps?q=${lat},${lon}` : null;
+  const mapsUrl = lat && lon ? `https://www.google.com/maps?q=${lat},${lon}` : null;
 
   const handleShareLine = () => {
     const lineUrl = `https://line.me/R/msg/text/?${encodeURIComponent(shareText)}`;
     window.open(lineUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const handleNativeShare = () => {
-    if (navigator.share) {
-      navigator.share({
-        title: `พิกัด PEA - ${fields.fullName || 'ผู้ใช้ไฟ'}`,
-        text: shareText
-      }).catch(() => {});
-    } else {
-      handleCopy();
-    }
-  };
-
   const handleCopy = () => {
-    const markDone = () => {
+    copyTextToClipboard(shareText, () => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    };
+    });
+  };
 
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(shareText).then(markDone).catch(() => {
-        const textArea = document.createElement('textarea');
-        textArea.value = shareText;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-        markDone();
-      });
+  const handleNativeShare = () => {
+    if (navigator.share) {
+      navigator
+        .share({
+          title: `พิกัด PEA - ${fields.fullName || 'ผู้ใช้ไฟ'}`,
+          text: shareText
+        })
+        .catch(() => {});
     } else {
-      const textArea = document.createElement('textarea');
-      textArea.value = shareText;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      markDone();
+      handleCopy();
     }
   };
 
@@ -804,7 +789,6 @@ const ShareModal = React.memo(({ item, onClose }: ShareModalProps) => {
           </button>
         </div>
 
-        {/* Text Preview Box */}
         <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs font-mono text-slate-300 space-y-1.5 select-text">
           <div className="text-[11px] font-bold text-amber-400 mb-1 flex items-center justify-between">
             <span>📄 รายละเอียดที่จะถูกส่ง:</span>
@@ -815,19 +799,16 @@ const ShareModal = React.memo(({ item, onClose }: ShareModalProps) => {
           </div>
         </div>
 
-        {/* Action Buttons */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-          {/* Direct LINE Share Button */}
           <button
             type="button"
             onClick={handleShareLine}
             className="w-full min-h-[44px] bg-[#06C755] hover:bg-[#05b34c] text-white font-black py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all shadow-md"
           >
             <MessageCircle className="w-4 h-4 fill-white" />
-            <span>แชร์เข้า LINE ทันที</span>
+            <span>แชร์เข้า Line ทันที</span>
           </button>
 
-          {/* Native Mobile Share */}
           <button
             type="button"
             onClick={handleNativeShare}
@@ -837,17 +818,15 @@ const ShareModal = React.memo(({ item, onClose }: ShareModalProps) => {
             <span>แชร์แอปอื่นๆ (Share)</span>
           </button>
 
-          {/* Copy Button */}
           <button
             type="button"
             onClick={handleCopy}
             className="w-full min-h-[42px] bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-bold py-2 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
           >
             {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            <span>{copied ? 'คัดลอกเรียบร้อยแล้ว!' : 'คัดลอกข้อความ'}</span>
+            <span>{copied ? 'คัดลอกเรียบร้อยแล้ว!' : 'คัดลอกข้อความทั้งหมด'}</span>
           </button>
 
-          {/* Open Google Map */}
           {mapsUrl && (
             <button
               type="button"
@@ -864,7 +843,6 @@ const ShareModal = React.memo(({ item, onClose }: ShareModalProps) => {
   );
 });
 
-// 5. Result Card Component (Self-contained Copy & LINE Share state)
 interface ResultCardProps {
   item: IndexedRecord;
   onOpenMap: (lat: string, lon: string) => void;
@@ -872,48 +850,36 @@ interface ResultCardProps {
 }
 
 const ResultCard = React.memo(({ item, onOpenMap, onShare }: ResultCardProps) => {
-  const [copied, setCopied] = useState(false);
+  const [copiedField, setCopiedField] = useState<'meter' | 'ca' | null>(null);
   const { compactFields, lat, lon, matchScore } = item;
 
-  const textToCopyAndShare = useMemo(() => {
+  const textToShareLine = useMemo(() => {
     return formatPeaShareText(compactFields, lat, lon);
   }, [compactFields, lat, lon]);
 
-  const handleCopy = useCallback(() => {
-    const markDone = () => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    };
+  const handleCopyMeter = useCallback(() => {
+    if (!compactFields.meter) return;
+    copyTextToClipboard(compactFields.meter, () => {
+      setCopiedField('meter');
+      setTimeout(() => setCopiedField((prev) => (prev === 'meter' ? null : prev)), 2000);
+    });
+  }, [compactFields.meter]);
 
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(textToCopyAndShare).then(markDone).catch(() => {
-        const textArea = document.createElement('textarea');
-        textArea.value = textToCopyAndShare;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-        markDone();
-      });
-    } else {
-      const textArea = document.createElement('textarea');
-      textArea.value = textToCopyAndShare;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      markDone();
-    }
-  }, [textToCopyAndShare]);
+  const handleCopyCa = useCallback(() => {
+    if (!compactFields.ca) return;
+    copyTextToClipboard(compactFields.ca, () => {
+      setCopiedField('ca');
+      setTimeout(() => setCopiedField((prev) => (prev === 'ca' ? null : prev)), 2000);
+    });
+  }, [compactFields.ca]);
 
   const handleShareLineDirect = useCallback(() => {
-    const lineUrl = `https://line.me/R/msg/text/?${encodeURIComponent(textToCopyAndShare)}`;
+    const lineUrl = `https://line.me/R/msg/text/?${encodeURIComponent(textToShareLine)}`;
     window.open(lineUrl, '_blank', 'noopener,noreferrer');
-  }, [textToCopyAndShare]);
+  }, [textToShareLine]);
 
   return (
-    <div className="w-full min-w-0 max-w-full bg-slate-900/95 hover:bg-slate-850 border border-slate-700/80 rounded-xl p-2 text-slate-100 shadow-xs space-y-1.5 transition-all text-xs overflow-hidden box-border">
-      {/* 1. Header: Customer Name & Match/GPS Badges */}
+    <div className="perf-card w-full min-w-0 max-w-full bg-slate-900/95 hover:bg-slate-850 border border-slate-700/80 rounded-xl p-2 text-slate-100 shadow-xs space-y-1.5 transition-all text-xs overflow-hidden box-border">
       <div className="flex items-center justify-between gap-1 min-w-0 w-full">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />
@@ -946,7 +912,6 @@ const ResultCard = React.memo(({ item, onOpenMap, onShare }: ResultCardProps) =>
         </div>
       </div>
 
-      {/* 2. Compact Address */}
       {compactFields.address && (
         <div className="flex items-center gap-1 text-[11px] text-slate-300 leading-tight min-w-0 w-full">
           <Home className="w-3 h-3 text-cyan-400 shrink-0" />
@@ -954,7 +919,6 @@ const ResultCard = React.memo(({ item, onOpenMap, onShare }: ResultCardProps) =>
         </div>
       )}
 
-      {/* 3. Specs Bar (High Density 2-Column Grid - never overflows) */}
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 bg-slate-950/80 px-2 py-1 rounded-lg border border-slate-800/80 text-[10.5px] font-mono w-full min-w-0">
         {compactFields.ca && (
           <div className="flex items-center gap-1 min-w-0 truncate">
@@ -988,51 +952,72 @@ const ResultCard = React.memo(({ item, onOpenMap, onShare }: ResultCardProps) =>
         )}
       </div>
 
-      {/* 4. Full-Width Responsive Action Buttons Row */}
-      {lat && lon && (
-        <div className="grid grid-cols-12 gap-1 pt-0.5 w-full min-w-0">
-          <button
-            type="button"
-            onClick={() => onOpenMap(lat, lon)}
-            className="col-span-4 h-7 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all shadow-xs min-w-0"
-            title="นำทางผ่าน Google Maps"
-          >
-            <Map className="w-3 h-3 shrink-0" />
-            <span className="truncate">นำทาง</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="col-span-3 h-7 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700/80 font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all min-w-0"
-            title="คัดลอกรายละเอียดและพิกัด"
-          >
-            {copied ? <Check className="w-3 h-3 text-emerald-400 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
-            <span className="truncate">{copied ? 'ก๊อปแล้ว' : 'คัดลอก'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleShareLineDirect}
-            className="col-span-3 h-7 bg-[#06C755] hover:bg-[#05b34c] text-white font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all shadow-xs min-w-0"
-            title="แชร์รายละเอียดเข้า LINE ทันที"
-          >
-            <MessageCircle className="w-3 h-3 fill-white shrink-0" />
-            <span className="truncate">LINE</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onShare(compactFields, lat, lon)}
-            className="col-span-2 h-7 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/80 font-bold rounded-lg text-[10.5px] cursor-pointer active:scale-95 transition-all flex items-center justify-center min-w-0"
-            title="ตัวเลือกการแชร์เพิ่มเติม"
-          >
-            <Share2 className="w-3 h-3 shrink-0" />
-          </button>
-        </div>
-      )}
+      <div className="grid grid-cols-12 gap-1.5 pt-0.5 w-full min-w-0">
+        <button
+          type="button"
+          disabled={!lat || !lon}
+          onClick={() => lat && lon && onOpenMap(lat, lon)}
+          className="col-span-6 h-7 px-2 bg-sky-500 hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all shadow-xs min-w-0"
+          title="นำทางผ่าน Google Maps"
+        >
+          <Map className="w-3 h-3 shrink-0" />
+          <span className="truncate">นำทาง</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!compactFields.meter}
+          onClick={handleCopyMeter}
+          className="col-span-6 h-7 px-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-amber-300 border border-slate-700/80 font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all min-w-0"
+          title="คัดลอกเลข Pea meter"
+        >
+          {copiedField === 'meter' ? (
+            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+          ) : (
+            <Copy className="w-3 h-3 shrink-0" />
+          )}
+          <span className="truncate">{copiedField === 'meter' ? 'คัดลอกแล้ว' : 'คัดลอก Pea meter'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!compactFields.ca}
+          onClick={handleCopyCa}
+          className="col-span-6 h-7 px-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-pink-300 border border-slate-700/80 font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all min-w-0"
+          title="คัดลอกเลข CA"
+        >
+          {copiedField === 'ca' ? (
+            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+          ) : (
+            <Copy className="w-3 h-3 shrink-0" />
+          )}
+          <span className="truncate">{copiedField === 'ca' ? 'คัดลอกแล้ว' : 'คัดลอก CA'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleShareLineDirect}
+          className="col-span-3 h-7 px-1.5 bg-[#06C755] hover:bg-[#05b34c] text-white font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all shadow-xs min-w-0"
+          title="แชร์รายละเอียดเข้า Line ทันที"
+        >
+          <MessageCircle className="w-3 h-3 fill-white shrink-0" />
+          <span className="truncate">Line</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onShare(compactFields, lat, lon)}
+          className="col-span-3 h-7 px-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all shadow-xs min-w-0"
+          title="แชร์ข้อมูลและพิกัด"
+        >
+          <Share2 className="w-3 h-3 shrink-0" />
+          <span className="truncate">แชร์</span>
+        </button>
+      </div>
     </div>
   );
 });
 
-// 5. Chat Message Bubble (Capped rendering for 0ms lag)
 interface ChatMessageBubbleProps {
   msg: ChatMessage;
   onOpenMap: (lat: string, lon: string) => void;
@@ -1045,7 +1030,6 @@ const ChatMessageBubble = React.memo(({ msg, onOpenMap, onShare }: ChatMessageBu
   const results = msg.results || [];
   const visibleResults = useMemo(() => results.slice(0, displayCount), [results, displayCount]);
   const hasMore = results.length > displayCount;
-  const isBotWithResults = msg.sender === 'ai' && results.length > 0;
 
   return (
     <div className={`w-full min-w-0 max-w-full flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'} animate-fadeIn overflow-hidden`}>
@@ -1115,7 +1099,6 @@ const ChatMessageBubble = React.memo(({ msg, onOpenMap, onShare }: ChatMessageBu
   );
 });
 
-// 6. Search History Chips Bar
 interface SearchHistoryProps {
   history: string[];
   onSelectQuery: (query: string) => void;
@@ -1166,7 +1149,6 @@ const SearchHistorySection = React.memo(({ history, onSelectQuery, onClearHistor
   );
 });
 
-// 7. Search Input Bar with Push UI Filter & Thai Voice Recognition
 interface SearchInputBarProps {
   onSend: (text: string, isHouseOnly?: boolean) => void;
   isAiThinking: boolean;
@@ -1307,19 +1289,14 @@ const SearchInputBar = React.memo(({
     if (!current.startsWith('บ้านเลขที่')) {
       current = `บ้านเลขที่ ${current}`.trim();
     }
-    const updated = `${current} ${mooText}`.trim();
-    setChatInputText(updated);
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
+    setChatInputText(`${current} ${mooText}`.trim());
+    inputRef.current?.focus();
   };
 
   return (
     <div className="bg-slate-900 border-t border-slate-800 flex flex-col">
-      {/* PUSH UI FILTER BAR */}
       <div className="px-2.5 pt-1.5 pb-1.5 bg-slate-950/90 border-b border-slate-800/80 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-1.5">
-          {/* Main Push Button: ค้นหาจากบ้านเลขที่ / หมู่ */}
           <button
             type="button"
             id="btn-filter-house-moo"
@@ -1336,7 +1313,7 @@ const SearchInputBar = React.memo(({
             }`}>
               <Home className="w-3 h-3" />
             </div>
-            
+
             <span className="truncate leading-tight">ค้นหาจากบ้านเลขที่ / หมู่</span>
 
             <span className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-bold shrink-0 ${
@@ -1361,7 +1338,6 @@ const SearchInputBar = React.memo(({
           )}
         </div>
 
-        {/* Quick Moo Chips when House Filter is Active */}
         {isHouseFilterActive && (
           <div className="flex items-center gap-1 overflow-x-auto pb-0.5 pt-0.5 scrollbar-none animate-fadeIn">
             <span className="text-[11px] font-bold text-amber-400 shrink-0 flex items-center gap-1 mr-0.5">
@@ -1381,7 +1357,6 @@ const SearchInputBar = React.memo(({
         )}
       </div>
 
-      {/* Listening Status Banner */}
       {isListening && (
         <div className="bg-gradient-to-r from-rose-950 via-red-900 to-amber-950 px-2.5 py-1.5 border-b border-rose-600/40 flex items-center justify-between text-xs text-rose-200 animate-pulse">
           <div className="flex items-center gap-1.5 font-medium overflow-hidden">
@@ -1401,13 +1376,8 @@ const SearchInputBar = React.memo(({
         </div>
       )}
 
-      {/* SEARCH FORM */}
-      <form 
-        onSubmit={handleSubmit}
-        className="p-2 flex items-center gap-1.5"
-      >
+      <form onSubmit={handleSubmit} className="p-2 flex items-center gap-1.5">
         <div className="relative flex-1">
-          {/* Active Mode Tag inside input */}
           {isHouseFilterActive && (
             <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-1 pointer-events-none z-10 bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
               <Home className="w-2.5 h-2.5 text-amber-400" />
@@ -1422,8 +1392,8 @@ const SearchInputBar = React.memo(({
             onChange={(e) => setChatInputText(e.target.value)}
             placeholder={
               isHouseFilterActive
-                ? "ระบุบ้านเลขที่ เช่น 12/3 ม.1..."
-                : "พิมพ์หรือกดไมค์พูด CA, Meter, ชื่อ..."
+                ? 'ระบุบ้านเลขที่ เช่น 12/3 ม.1...'
+                : 'พิมพ์หรือกดไมค์พูด CA, Meter, ชื่อ...'
             }
             className={`w-full bg-slate-950 text-white placeholder-slate-500 text-xs font-medium py-2 rounded-xl border focus:outline-none transition-all shadow-inner ${
               isHouseFilterActive
@@ -1443,13 +1413,12 @@ const SearchInputBar = React.memo(({
           )}
         </div>
 
-        {/* Microphone Button */}
         <button
           type="button"
           onClick={handleToggleVoice}
           className={`h-9 w-9 min-h-[36px] min-w-[36px] p-2 rounded-xl font-bold transition-all cursor-pointer flex items-center justify-center shrink-0 active:scale-95 border ${
-            isListening 
-              ? 'bg-rose-600 border-rose-400 text-white animate-pulse shadow-md shadow-rose-600/50' 
+            isListening
+              ? 'bg-rose-600 border-rose-400 text-white animate-pulse shadow-md shadow-rose-600/50'
               : 'bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border-slate-700'
           }`}
           title={isListening ? 'แตะเพื่อหยุดบันทึกเสียง' : 'แตะเพื่อพูดแทนการพิมพ์'}
@@ -1457,7 +1426,6 @@ const SearchInputBar = React.memo(({
           {isListening ? <MicOff className="w-3.5 h-3.5 text-white" /> : <Mic className="w-3.5 h-3.5 text-amber-300" />}
         </button>
 
-        {/* Send Button */}
         <button
           type="submit"
           disabled={!chatInputText.trim() || isAiThinking}
@@ -1483,12 +1451,11 @@ const SearchInputBar = React.memo(({
 // MAIN APPLICATION COMPONENT
 // ----------------------------------------------------------------------
 export default function App() {
-  // Persist activeTab across app switches and browser suspends
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     try {
-      const saved = localStorage.getItem('pea_active_tab') as ActiveTab;
-      if (saved && ['home', 'search', 'streetlight', 'patrol_work', 'recloser_work', 'recloser'].includes(saved)) {
-        return saved === 'recloser_work' ? 'patrol_work' : saved;
+      const saved = localStorage.getItem('pea_active_tab');
+      if (saved && VALID_TABS.includes(saved)) {
+        return (saved === 'recloser_work' ? 'patrol_work' : saved) as ActiveTab;
       }
     } catch {}
     return 'home';
@@ -1501,7 +1468,6 @@ export default function App() {
     } catch {}
   }, []);
 
-  // Background keep-alive heartbeat & screen wake lock for field operations
   useEffect(() => {
     startBackgroundHeartbeat();
     return () => {
@@ -1510,9 +1476,9 @@ export default function App() {
   }, []);
 
   const [isAiThinking, setIsAiThinking] = useState(false);
-  const WELCOME_MSG_TEXT = 'ระบบค้นหาพิกัดผู้ใช้ไฟ PEA.TKT ⚡\nพิมพ์เลข CA (ขึ้นต้น 200...), เลขมิเตอร์, ชื่อ หรือบ้านเลขที่ เพื่อค้นหาพิกัด';
+  const WELCOME_MSG_TEXT =
+    'ระบบค้นหาพิกัดผู้ใช้ไฟ PEA.TKT ⚡\nพิมพ์เลข CA (ขึ้นต้น 200...), เลขมิเตอร์, ชื่อ หรือบ้านเลขที่ เพื่อค้นหาพิกัด';
 
-  // Recloser logs state with LocalStorage persistence (Real user records, no fake demo records)
   const [recloserLogs, setRecloserLogs] = useState<RecloserLog[]>(() => {
     try {
       const saved = localStorage.getItem('pea_recloser_logs');
@@ -1530,7 +1496,6 @@ export default function App() {
   const [recloserLastSync, setRecloserLastSync] = useState<Date | null>(null);
   const [recloserCloudConnected, setRecloserCloudConnected] = useState<boolean>(true);
 
-  // Real-time synchronization for Recloser logs from Firestore Cloud
   useEffect(() => {
     setIsRecloserSyncing(true);
     const unsubscribe = subscribeToRecloserLogs(
@@ -1557,7 +1522,6 @@ export default function App() {
     };
   }, []);
 
-  // Manual refresh Recloser logs
   const handleManualRecloserRefresh = useCallback(async () => {
     setIsRecloserSyncing(true);
     try {
@@ -1578,9 +1542,7 @@ export default function App() {
     }
   }, []);
 
-  // Save Recloser: updates local state + Cloud Firestore immediately
   const handleSaveRecloserLog = useCallback(async (newLog: RecloserLog) => {
-    // 1. Optimistic update
     setRecloserLogs((prev) => {
       const filtered = prev.filter((item) => item.id !== newLog.id);
       const updated = [newLog, ...filtered];
@@ -1592,7 +1554,6 @@ export default function App() {
       return updated;
     });
 
-    // 2. Save to Cloud Firestore
     setIsRecloserSyncing(true);
     try {
       await saveRecloserLogToFirestore(newLog);
@@ -1607,7 +1568,6 @@ export default function App() {
     }
   }, []);
 
-  // Delete Recloser: updates local state + Cloud Firestore
   const handleDeleteRecloserLog = useCallback(async (id: string) => {
     setRecloserLogs((prev) => {
       const updated = prev.filter((item) => item.id !== id);
@@ -1633,7 +1593,6 @@ export default function App() {
     }
   }, []);
 
-  // Batch Delete Recloser: deletes multiple logs (e.g. all logs for a date)
   const handleDeleteBatchRecloserLogs = useCallback(async (ids: string[]) => {
     if (!ids || ids.length === 0) return;
     const idSet = new Set(ids);
@@ -1679,7 +1638,6 @@ export default function App() {
     ];
   });
 
-  // Automatically preserve search chat messages so switching apps doesn't wipe them
   useEffect(() => {
     try {
       if (chatMessages && chatMessages.length > 0) {
@@ -1688,22 +1646,18 @@ export default function App() {
     } catch {}
   }, [chatMessages]);
 
-  const [loading, setLoading] = useState(false);
-  const [, setError] = useState<string | null>(null);
+  // Clean up any legacy Google Sheets cache from localStorage
   const [allRecords, setAllRecords] = useState<PeaRecord[]>([]);
+  const allRecordsCountRef = useRef<number>(0);
+  allRecordsCountRef.current = allRecords.length;
+
+  const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<'live' | 'cached' | 'error'>('cached');
-  const [lastSyncFullDate, setLastSyncFullDate] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('pea_records_cache_fulldate');
-    } catch {
-      return null;
-    }
-  });
+  const [syncStatus, setSyncStatus] = useState<'live' | 'cached' | 'error'>('live');
+  const [lastSyncFullDate, setLastSyncFullDate] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
-  
-  // Show splash only on cold launch, not when switching between apps
+
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
       return !sessionStorage.getItem('pea_splash_completed');
@@ -1712,7 +1666,6 @@ export default function App() {
     }
   });
 
-  // House/Moo Push UI filter state
   const [isHouseFilterActive, setIsHouseFilterActive] = useState<boolean>(false);
   const [chatInputText, setChatInputText] = useState<string>('');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1744,7 +1697,6 @@ export default function App() {
     });
   }, []);
 
-  // Theme state
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('pea_theme') === 'dark';
@@ -1753,7 +1705,6 @@ export default function App() {
     }
   });
 
-  // Search History state
   const [searchHistory, setSearchHistory] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('pea_search_history');
@@ -1807,106 +1758,237 @@ export default function App() {
       document.documentElement.classList.add('dark');
       try {
         localStorage.setItem('pea_theme', 'dark');
-      } catch (e) {
-        console.warn('Could not save theme:', e);
-      }
+      } catch {}
     } else {
       document.documentElement.classList.remove('dark');
       try {
         localStorage.setItem('pea_theme', 'light');
-      } catch (e) {
-        console.warn('Could not save theme:', e);
-      }
+      } catch {}
     }
   }, [isDarkMode]);
 
   const toggleTheme = useCallback(() => setIsDarkMode((prev) => !prev), []);
 
-  // Pre-index records with skeletons for ultra-fast search
+  // Single-pass pre-indexed records using pre-detected CSV column schema
   const indexedRecords = useMemo<IndexedRecord[]>(() => {
-    return allRecords.map((row) => {
-      let rowMeterStr = '';
-      let rowCaStr = '';
-      let rowNameAddrStr = '';
+    if (allRecords.length === 0) return [];
 
-      for (const [key, val] of Object.entries(row)) {
-        if (!val) continue;
-        const v = String(val).trim();
-        if (!v) continue;
-        const kNorm = key.toLowerCase().trim();
+    const schema = detectCsvSchema(allRecords);
+    const out: IndexedRecord[] = new Array(allRecords.length);
 
-        if (
-          kNorm === 'lat' || kNorm === 'latitude' || kNorm.includes('ละติจูด') ||
-          kNorm === 'lon' || kNorm === 'lng' || kNorm === 'longitude' || kNorm.includes('ลองจิจูด') ||
-          kNorm === 'x' || kNorm === 'y'
-        ) {
-          continue;
+    for (let i = 0; i < allRecords.length; i++) {
+      const row = allRecords[i];
+
+      // 1. Coordinates
+      let lat: string | null = null;
+      let lon: string | null = null;
+      for (let k = 0; k < schema.latKeys.length; k++) {
+        const v = row[schema.latKeys[k]]?.toString().trim();
+        if (v && !isNaN(parseFloat(v))) lat = v;
+      }
+      for (let k = 0; k < schema.lonKeys.length; k++) {
+        const v = row[schema.lonKeys[k]]?.toString().trim();
+        if (v && !isNaN(parseFloat(v))) lon = v;
+      }
+      if (!lat) {
+        for (let k = 0; k < schema.fallbackLatKeys.length; k++) {
+          const v = row[schema.fallbackLatKeys[k]]?.toString().trim();
+          if (v && !isNaN(parseFloat(v))) {
+            lat = v;
+            break;
+          }
         }
-
-        if (
-          kNorm.includes('meter') || kNorm.includes('เครื่องวัด') || kNorm.includes('มิเตอร์') ||
-          kNorm.includes('amp') || kNorm.includes('แอมป์') || kNorm.includes('serial') || kNorm.includes('มต') ||
-          kNorm === 'pea meter' || kNorm.includes('pea')
-        ) {
-          rowMeterStr += ` ${v}`;
-        } else if (
-          kNorm.includes('ca') || kNorm.includes('บัญชี') || kNorm.includes('contract') ||
-          kNorm.includes('เลขผู้ใช้ไฟ') || kNorm.includes('รหัสคู่ค้า') || kNorm.includes('เลขคู่ค้า') ||
-          kNorm === 'bp' || kNorm === 'account'
-        ) {
-          rowCaStr += ` ${v}`;
-        } else {
-          rowNameAddrStr += ` ${v}`;
+      }
+      if (!lon) {
+        for (let k = 0; k < schema.fallbackLonKeys.length; k++) {
+          const v = row[schema.fallbackLonKeys[k]]?.toString().trim();
+          if (v && !isNaN(parseFloat(v))) {
+            lon = v;
+            break;
+          }
         }
       }
 
-      const coords = resolveCoordinates(row);
-      const compactFields = extractCompactFields(row);
+      // 2. Compact display fields
+      let ca = '';
+      for (let k = 0; k < schema.caKeys.length; k++) {
+        const v = row[schema.caKeys[k]]?.toString().trim();
+        if (v) {
+          ca = v;
+          break;
+        }
+      }
 
-      if (compactFields.meter) rowMeterStr += ` ${compactFields.meter}`;
-      if (compactFields.ca) rowCaStr += ` ${compactFields.ca}`;
+      let meter = '';
+      for (let k = 0; k < schema.meterKeys.length; k++) {
+        const v = row[schema.meterKeys[k]]?.toString().trim();
+        if (v) {
+          meter = v;
+          break;
+        }
+      }
 
-      const rawSearchStr = Object.values(row)
-        .map((v) => (v ? String(v).trim().toLowerCase() : ''))
-        .filter(Boolean)
-        .join(' ');
+      let phone = '';
+      for (let k = 0; k < schema.phoneKeys.length; k++) {
+        const v = row[schema.phoneKeys[k]]?.toString().trim();
+        if (v) {
+          phone = v;
+          break;
+        }
+      }
 
-      const rowNameAddrNorm = normalizeThaiAddress(rowNameAddrStr).toLowerCase();
-      const rowAddressNorm = normalizeThaiAddress(compactFields.address || rowNameAddrStr).toLowerCase();
-      const cleanFullName = stripThaiNamePrefix(compactFields.fullName || '').toLowerCase().trim();
+      let route = '';
+      for (let k = 0; k < schema.routeKeys.length; k++) {
+        const v = row[schema.routeKeys[k]]?.toString().trim();
+        if (v) {
+          route = v;
+          break;
+        }
+      }
+
+      let fullName = '';
+      for (let k = 0; k < schema.fullNameKeys.length; k++) {
+        const v = row[schema.fullNameKeys[k]]?.toString().trim();
+        if (v) fullName = v;
+      }
+      let prefix = '';
+      if (!fullName) {
+        for (let k = 0; k < schema.prefixKeys.length; k++) {
+          const v = row[schema.prefixKeys[k]]?.toString().trim();
+          if (v) prefix = v;
+        }
+      }
+      let firstName = '';
+      if (!fullName) {
+        for (let k = 0; k < schema.firstNameKeys.length; k++) {
+          const v = row[schema.firstNameKeys[k]]?.toString().trim();
+          if (v) firstName = v;
+        }
+      }
+      let lastName = '';
+      if (!fullName) {
+        for (let k = 0; k < schema.lastNameKeys.length; k++) {
+          const v = row[schema.lastNameKeys[k]]?.toString().trim();
+          if (v) lastName = v;
+        }
+      }
+      if (!fullName && (firstName || lastName)) {
+        const prefixWithName = prefix
+          ? `${prefix}${prefix.endsWith('.') ? ' ' : ''}${firstName}`
+          : firstName;
+        fullName = lastName ? `${prefixWithName} ${lastName}`.trim() : prefixWithName.trim();
+      }
+      if (!fullName) {
+        for (let k = 0; k < schema.titleKeys.length; k++) {
+          const v = row[schema.titleKeys[k]]?.toString().trim();
+          if (v) {
+            fullName = v;
+            break;
+          }
+        }
+      }
+      if (!fullName) {
+        fullName = meter ? `มิเตอร์ PEA ${meter}` : 'ข้อมูลผู้ใช้ไฟฟ้า PEA';
+      }
+
+      let address = '';
+      if (schema.structuredAddressKeys.length > 0) {
+        const sParts: string[] = [];
+        for (let k = 0; k < schema.structuredAddressKeys.length; k++) {
+          const v = row[schema.structuredAddressKeys[k]]?.toString().trim();
+          if (v) sParts.push(v);
+        }
+        address = sParts.join(' ');
+      } else {
+        const addressParts: string[] = [];
+        for (let k = 0; k < schema.addressKeys.length; k++) {
+          const v = row[schema.addressKeys[k]]?.toString().trim();
+          if (v && !addressParts.includes(v)) addressParts.push(v);
+        }
+        if (addressParts.length === 1) {
+          address = addressParts[0];
+        } else if (addressParts.length > 1) {
+          const cleanedParts = addressParts.filter(
+            (part) => !addressParts.some((other) => other !== part && other.length > part.length && other.includes(part))
+          );
+          address = cleanedParts.join(' ');
+        }
+        if (address && /จ\.|จังหวัด|อ\.|อำเภอ/.test(address)) {
+          address = address.replace(/(จ\.[^\s\d]+|จังหวัด[^\s\d]+)(\s+[\d/.\-\w]+)+$/, '$1');
+        }
+      }
+
+      const compactFields: CompactFields = { fullName, address, ca, meter, phone, route };
+
+      // 3. Search Index Strings
+      let rowMeterStr = '';
+      for (let k = 0; k < schema.meterSearchKeys.length; k++) {
+        const v = row[schema.meterSearchKeys[k]]?.toString().trim();
+        if (v) rowMeterStr += ` ${v}`;
+      }
+      if (meter) rowMeterStr += ` ${meter}`;
+
+      let rowCaStr = '';
+      for (let k = 0; k < schema.caSearchKeys.length; k++) {
+        const v = row[schema.caSearchKeys[k]]?.toString().trim();
+        if (v) rowCaStr += ` ${v}`;
+      }
+      if (ca) rowCaStr += ` ${ca}`;
+
+      let rowNameAddrStr = '';
+      for (let k = 0; k < schema.otherNameAddrKeys.length; k++) {
+        const v = row[schema.otherNameAddrKeys[k]]?.toString().trim();
+        if (v) rowNameAddrStr += ` ${v}`;
+      }
+
+      let rawSearchStr = '';
+      for (let k = 0; k < schema.allKeys.length; k++) {
+        const v = row[schema.allKeys[k]]?.toString().trim();
+        if (v) rawSearchStr += (rawSearchStr ? ' ' : '') + v.toLowerCase();
+      }
+
+      const rowNameAddrNorm = normalizeThaiAddress(rowNameAddrStr);
+      const rowAddressNorm = normalizeThaiAddress(address || rowNameAddrStr);
+      const rawAddrNorm = normalizeThaiAddress(address || rowNameAddrNorm || row['ที่อยู่'] || rawSearchStr);
+      const fullNameLower = fullName.toLowerCase().trim();
+      const cleanFullName = stripThaiNamePrefix(fullNameLower);
       const nameTokens = cleanFullName.split(/\s+/).filter(Boolean);
+      const nameTokenSkels = nameTokens.map(getThaiPhoneticSkeleton);
       const addrTokens = rowAddressNorm.split(/\s+/).filter(Boolean);
 
-      return {
+      out[i] = {
         record: row,
         rowMeterLower: rowMeterStr.toLowerCase(),
         rowCaLower: rowCaStr.toLowerCase(),
         rowNameAddrNorm,
         rowAddressNorm,
         rowAddressSkel: getThaiPhoneticSkeleton(rowAddressNorm),
+        rawAddrNorm,
         rawSearchStr,
         pureMeterDigits: rowMeterStr.replace(/[^0-9a-zA-Z]/g, '').toLowerCase(),
         pureCaDigits: rowCaStr.replace(/[^0-9a-zA-Z]/g, '').toLowerCase(),
-        fullNameSkel: getThaiPhoneticSkeleton(compactFields.fullName.toLowerCase().trim()),
+        fullNameSkel: getThaiPhoneticSkeleton(fullNameLower),
         rowNameAddrSkel: getThaiPhoneticSkeleton(rowNameAddrNorm),
         cleanFullName,
+        fullNameLower,
         nameTokens,
+        nameTokenSkels,
         addrTokens,
-        lat: coords.lat,
-        lon: coords.lon,
+        lat,
+        lon,
         compactFields
       };
-    });
+    }
+
+    return out;
   }, [allRecords]);
 
-  // Scroll to bottom when new chat messages arrive
   useEffect(() => {
     if (chatContainerRef.current) {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
   }, [chatMessages.length, isAiThinking]);
 
-  // Listen for network status
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
     const handleOffline = () => setIsOffline(true);
@@ -1920,35 +2002,28 @@ export default function App() {
     };
   }, []);
 
-  // Fetch Google Sheets Database
-  const fetchDatabase = async (forceRefresh = false): Promise<PeaRecord[]> => {
-    const localCacheStr = localStorage.getItem('pea_records_cache');
-    const localCacheTime = localStorage.getItem('pea_records_cache_time');
-    const localCacheFullDate = localStorage.getItem('pea_records_cache_fulldate');
-
+  const fetchDatabase = useCallback(async (forceRefresh = false): Promise<PeaRecord[]> => {
     try {
-      let csvText = '';
-      const targetUrl = forceRefresh ? `${CSV_URL}&_t=${Date.now()}` : CSV_URL;
-      
+      // Remove legacy Google Sheets cache keys so old dataset never persists
       try {
-        const response = await fetch(targetUrl, { cache: forceRefresh ? 'no-cache' : 'default' });
-        if (!response.ok) throw new Error(`HTTP Error ${response.status}`);
-        csvText = await response.text();
-      } catch (directErr) {
-        csvText = await new Promise<string>((resolve, reject) => {
-          Papa.parse(targetUrl, {
-            download: true,
-            complete: (results) => {
-              if (results.data && Array.isArray(results.data) && results.data.length > 0) {
-                resolve(Papa.unparse(results.data));
-              } else {
-                reject(new Error('ไม่สามารถดึงข้อมูลได้'));
-              }
-            },
-            error: (err) => reject(err)
-          });
-        });
-      }
+        localStorage.removeItem('pea_records_cache');
+        localStorage.removeItem('pea_records_csv_sig');
+        localStorage.removeItem('pea_records_cache_time');
+        localStorage.removeItem('pea_records_cache_fulldate');
+      } catch {}
+
+      const response = await fetch(CSV_URL, { cache: forceRefresh ? 'reload' : 'default' });
+      if (!response.ok) throw new Error(`HTTP Error ${response.status}`);
+      const csvText = await response.text();
+
+      const nowShort = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+      const nowFull = new Date().toLocaleDateString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
 
       return new Promise<PeaRecord[]>((resolve, reject) => {
         Papa.parse(csvText, {
@@ -1961,26 +2036,9 @@ export default function App() {
 
             if (data && data.length > 0) {
               setAllRecords(data);
-              const nowShort = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-              const nowFull = new Date().toLocaleDateString('th-TH', {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-              });
-
               setLastUpdated(nowShort);
               setLastSyncFullDate(nowFull);
               setSyncStatus('live');
-
-              try {
-                localStorage.setItem('pea_records_cache', JSON.stringify(data));
-                localStorage.setItem('pea_records_cache_time', nowShort);
-                localStorage.setItem('pea_records_cache_fulldate', nowFull);
-              } catch (e) {
-                console.warn('LocalStorage Cache warning:', e);
-              }
               resolve(data);
             } else {
               reject(new Error('ข้อมูล CSV ว่างเปล่า'));
@@ -1990,344 +2048,327 @@ export default function App() {
         });
       });
     } catch (err: any) {
-      if (localCacheStr) {
-        try {
-          const cachedData = JSON.parse(localCacheStr) as PeaRecord[];
-          if (cachedData && cachedData.length > 0) {
-            setAllRecords(cachedData);
-            if (localCacheTime) setLastUpdated(localCacheTime);
-            if (localCacheFullDate) setLastSyncFullDate(localCacheFullDate);
-            setSyncStatus('cached');
-            return cachedData;
-          }
-        } catch (e) {
-          console.error('Parsed cache error:', e);
-        }
+      if (allRecordsCountRef.current > 0) {
+        setSyncStatus('cached');
+        return [];
       }
-
       setSyncStatus('error');
       throw err;
     }
-  };
+  }, []);
 
   const handleForceSync = useCallback(async () => {
     setIsSyncing(true);
     setLoading(true);
     try {
       await fetchDatabase(true);
-      setError(null);
-    } catch (err: any) {
-      setError(`ซิงก์ข้อมูลขัดข้อง: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
+    } catch {
     } finally {
       setIsSyncing(false);
       setLoading(false);
     }
-  }, []);
+  }, [fetchDatabase]);
 
-  // Launch initial load
+  // Initial load from local CSV dataset
   useEffect(() => {
-    const localCacheStr = localStorage.getItem('pea_records_cache');
-    if (localCacheStr) {
-      try {
-        const cached = JSON.parse(localCacheStr) as PeaRecord[];
-        if (cached && cached.length > 0) setAllRecords(cached);
-      } catch (e) {}
-    }
-
     setLoading(true);
-    fetchDatabase(true)
+    fetchDatabase(false)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [fetchDatabase]);
 
-  // Smart Filtering Engine with Pre-indexed Skeletons
-  const smartFilterRecords = useCallback((queryText: string, isHouseOnlyFilter = false): { matched: IndexedRecord[]; summaryLabel: string; detectedType: string } => {
-    const raw = queryText.trim().toLowerCase();
-    if (!raw) {
-      return { matched: [], summaryLabel: '', detectedType: 'text' };
-    }
-
-    const pureDigits = raw.replace(/[^0-9a-zA-Z]/g, '');
-    const normQ = normalizeThaiAddress(raw).toLowerCase();
-    const strippedQuery = stripThaiNamePrefix(raw);
-    const qTerms = strippedQuery.split(/\s+/).filter(Boolean);
-    const rawTerms = raw.split(/\s+/).filter(Boolean);
-    const activeTerms = qTerms.length > 0 ? qTerms : rawTerms;
-
-    const isHouseOnlyMode =
-      isHouseOnlyFilter ||
-      raw.startsWith('บ้านเลขที่') ||
-      raw.startsWith('บ้าน') ||
-      raw.startsWith('ที่อยู่') ||
-      raw.startsWith('หมู่ที่') ||
-      raw.startsWith('หมู่') ||
-      raw.startsWith('ม.');
-
-    let detectedType = 'text';
-
-    if (isHouseOnlyMode) {
-      detectedType = 'house_only';
-    } else if (pureDigits.startsWith('200') || pureDigits.length >= 10) {
-      detectedType = 'ca';
-    } else if (pureDigits.length >= 4 && /^\d+$/.test(pureDigits) && !/[a-zA-Zก-ฮ]/.test(raw) && !raw.includes('/')) {
-      detectedType = 'meter';
-    } else if (raw.includes('/') || /\d+/.test(raw)) {
-      detectedType = 'address';
-    } else {
-      detectedType = 'name';
-    }
-
-    const matched: IndexedRecord[] = [];
-
-    // Filter strictly for house number and moo if house-only mode
-    if (isHouseOnlyMode) {
-      const parsedHouse = parseHouseAddressQuery(raw);
-
-      for (let i = 0; i < indexedRecords.length; i++) {
-        const item = indexedRecords[i];
-        if (isExactHouseMatch(item, parsedHouse)) {
-          matched.push({ ...item, matchScore: 100 });
-        }
+  // Fast Smart Filtering Engine with precomputed skeletons & compiled house matchers
+  const smartFilterRecords = useCallback(
+    (
+      queryText: string,
+      isHouseOnlyFilter = false
+    ): { matched: IndexedRecord[]; summaryLabel: string; detectedType: string } => {
+      const raw = queryText.trim().toLowerCase();
+      if (!raw) {
+        return { matched: [], summaryLabel: '', detectedType: 'text' };
       }
-    } else {
-      // Standard multi-field smart search
-      const parsedHouseIfAddr = (detectedType === 'address' || raw.includes('/')) ? parseHouseAddressQuery(raw) : null;
 
-      for (let i = 0; i < indexedRecords.length; i++) {
-        const item = indexedRecords[i];
-        let score = 0;
+      const pureDigits = raw.replace(/[^0-9a-zA-Z]/g, '');
+      const hasThaiChars = /[ก-ฮ]/.test(raw);
+      const hasSlash = raw.includes('/');
+      const isSingleTokenNoSlash = !raw.includes(' ') && !hasSlash;
+      const canMatchMeter =
+        !hasThaiChars &&
+        isSingleTokenNoSlash &&
+        ((pureDigits.length >= 4 && /\d{3,}/.test(pureDigits)) || raw.startsWith('*'));
 
-        // A. Check PEA Meter Match
-        if (
-          pureDigits.length >= 4 &&
-          /^\d+$/.test(pureDigits) &&
-          !/[a-zA-Zก-ฮ]/.test(raw) &&
-          !raw.includes('/') &&
-          (item.rowMeterLower.includes(raw) ||
-            (pureDigits && item.pureMeterDigits.includes(pureDigits)) ||
-            (item.compactFields.meter && item.compactFields.meter.toLowerCase().includes(raw)))
-        ) {
-          score = 100;
-        }
+      const strippedQuery = stripThaiNamePrefix(raw);
+      const qTerms = strippedQuery.split(/\s+/).filter(Boolean);
+      const rawTerms = raw.split(/\s+/).filter(Boolean);
+      const activeTerms = qTerms.length > 0 ? qTerms : rawTerms;
+      const activeTermSkels = activeTerms.map(getThaiPhoneticSkeleton);
 
-        // B. Check CA Match
-        if (
-          score < 100 &&
-          pureDigits.length >= 4 &&
-          (pureDigits.startsWith('200') || pureDigits.length >= 10 || (!/[a-zA-Zก-ฮ]/.test(raw) && !raw.includes('/'))) &&
-          (item.rowCaLower.includes(raw) ||
-            (pureDigits && item.pureCaDigits.includes(pureDigits)) ||
-            (item.compactFields.ca && item.compactFields.ca.toLowerCase().includes(raw)))
-        ) {
-          score = 100;
-        }
+      const isHouseOnlyMode =
+        isHouseOnlyFilter ||
+        raw.startsWith('บ้านเลขที่') ||
+        raw.startsWith('บ้าน') ||
+        raw.startsWith('ที่อยู่') ||
+        raw.startsWith('หมู่ที่') ||
+        raw.startsWith('หมู่') ||
+        raw.startsWith('ม.');
 
-        // C. Check Exact House Match if address-like query
-        if (score < 100 && parsedHouseIfAddr && parsedHouseIfAddr.hasAnyCriteria) {
-          if (isExactHouseMatch(item, parsedHouseIfAddr)) {
-            score = 100;
+      let detectedType = 'text';
+      if (isHouseOnlyMode) {
+        detectedType = 'house_only';
+      } else if (pureDigits.startsWith('200') || (pureDigits.length >= 10 && /^\d+$/.test(pureDigits))) {
+        detectedType = 'ca';
+      } else if (canMatchMeter) {
+        detectedType = 'meter';
+      } else if (hasSlash || /\d+/.test(raw)) {
+        detectedType = 'address';
+      } else {
+        detectedType = 'name';
+      }
+
+      const matched: IndexedRecord[] = [];
+
+      if (isHouseOnlyMode) {
+        const matcher = compileHouseMatcher(parseHouseAddressQuery(raw));
+        for (let i = 0; i < indexedRecords.length; i++) {
+          const item = indexedRecords[i];
+          if (isExactHouseMatchFast(item, matcher)) {
+            matched.push({ ...item, matchScore: 100 });
           }
         }
+      } else {
+        const houseMatcher =
+          detectedType === 'address' || hasSlash ? compileHouseMatcher(parseHouseAddressQuery(raw)) : null;
+        const canMatchCa =
+          !hasThaiChars &&
+          isSingleTokenNoSlash &&
+          pureDigits.length >= 4 &&
+          (pureDigits.startsWith('200') || pureDigits.length >= 10 || /^\d+$/.test(pureDigits));
+        const rawSkel = getThaiPhoneticSkeleton(raw);
+        const rawFirstChar = raw.charAt(0);
+        const isSingleLongTerm = activeTerms.length === 1 && activeTerms[0].length >= 3;
 
-        // D. Precision Name / Multi-Token Match
-        if (score < 100) {
-          const nameTokens = item.nameTokens || [];
-          const cleanFullName = item.cleanFullName || '';
-          const fullNameLower = item.compactFields.fullName.toLowerCase().trim();
-          const addrTokens = item.addrTokens || [];
-          const addrClean = item.rowAddressNorm;
+        for (let i = 0; i < indexedRecords.length; i++) {
+          const item = indexedRecords[i];
+          let score = 0;
 
-          // D1. Exact Full Query in Name
+          // A. Check PEA Meter Match (supports numeric, *0009829, Z10227785, C576014, etc.)
           if (
-            fullNameLower.includes(raw) ||
-            (strippedQuery && cleanFullName.includes(strippedQuery))
+            canMatchMeter &&
+            (item.rowMeterLower.includes(raw) ||
+              (pureDigits && item.pureMeterDigits.includes(pureDigits)) ||
+              (item.compactFields.meter && item.compactFields.meter.toLowerCase().includes(raw)))
           ) {
-            score = 110;
-          } else if (activeTerms.length > 1) {
-            // Multi-term query (e.g. "จันหอม นน" or "จันหอม กุดจิก")
-            // ALL active terms MUST match!
-            let allTermsMatched = true;
-            let totalTermScore = 0;
-            let nameMatchesCount = 0;
+            score = 100;
+          }
 
-            for (const t of activeTerms) {
-              const tNorm = t.toLowerCase().trim();
-              const tLen = tNorm.length;
-              const tSkel = getThaiPhoneticSkeleton(tNorm);
+          // B. Check CA Match
+          if (
+            score < 100 &&
+            canMatchCa &&
+            (item.rowCaLower.includes(raw) ||
+              (pureDigits && item.pureCaDigits.includes(pureDigits)) ||
+              (item.compactFields.ca && item.compactFields.ca.toLowerCase().includes(raw)))
+          ) {
+            score = 100;
+          }
 
-              let termMatched = false;
-              let termScore = 0;
-              let inName = false;
+          // C. Check Exact House Match if address-like query
+          if (score < 100 && houseMatcher && houseMatcher.parsed.hasAnyCriteria) {
+            if (isExactHouseMatchFast(item, houseMatcher)) {
+              score = 100;
+            }
+          }
 
-              // 1. Match in Name
-              if (nameTokens.some((nt) => nt === tNorm)) {
-                termMatched = true;
-                termScore = 100;
-                inName = true;
-              } else if (tLen >= 2 && nameTokens.some((nt) => nt.startsWith(tNorm))) {
-                termMatched = true;
-                termScore = 98;
-                inName = true;
-              } else if (tLen >= 3 && cleanFullName.includes(tNorm)) {
-                termMatched = true;
-                termScore = 96;
-                inName = true;
-              } else if (tLen >= 3 && tSkel.length >= 3) {
-                for (const nt of nameTokens) {
-                  const ntSkel = getThaiPhoneticSkeleton(nt);
-                  if (ntSkel === tSkel || (ntSkel.length >= 4 && ntSkel.startsWith(tSkel))) {
+          // D. Precision Name / Multi-Token Match
+          if (score < 100) {
+            const { nameTokens, nameTokenSkels, cleanFullName, fullNameLower, addrTokens, rowAddressNorm } = item;
+
+            if (fullNameLower.includes(raw) || (strippedQuery && cleanFullName.includes(strippedQuery))) {
+              score = 110;
+            } else if (activeTerms.length > 1) {
+              let allTermsMatched = true;
+              let totalTermScore = 0;
+              let nameMatchesCount = 0;
+
+              for (let tIdx = 0; tIdx < activeTerms.length; tIdx++) {
+                const tNorm = activeTerms[tIdx];
+                const tLen = tNorm.length;
+                const tSkel = activeTermSkels[tIdx];
+
+                let termMatched = false;
+                let termScore = 0;
+                let inName = false;
+
+                if (nameTokens.includes(tNorm)) {
+                  termMatched = true;
+                  termScore = 100;
+                  inName = true;
+                } else if (tLen >= 2 && nameTokens.some((nt) => nt.startsWith(tNorm))) {
+                  termMatched = true;
+                  termScore = 98;
+                  inName = true;
+                } else if (tLen >= 3 && cleanFullName.includes(tNorm)) {
+                  termMatched = true;
+                  termScore = 96;
+                  inName = true;
+                } else if (tLen >= 3 && tSkel.length >= 3) {
+                  for (let nIdx = 0; nIdx < nameTokenSkels.length; nIdx++) {
+                    const ntSkel = nameTokenSkels[nIdx];
+                    if (ntSkel === tSkel || (ntSkel.length >= 4 && ntSkel.startsWith(tSkel))) {
+                      termMatched = true;
+                      termScore = 95;
+                      inName = true;
+                      break;
+                    }
+                  }
+                }
+
+                if (!termMatched) {
+                  if (tLen <= 2) {
+                    const validAddr = addrTokens.some((at) => {
+                      if (at === 'ถนน' || at === 'ถ.' || at.startsWith('ถนน') || at.startsWith('ถ.')) {
+                        return false;
+                      }
+                      return at === tNorm || at.startsWith(tNorm);
+                    });
+                    if (validAddr) {
+                      termMatched = true;
+                      termScore = 90;
+                    }
+                  } else if (addrTokens.some((at) => at === tNorm || at.includes(tNorm))) {
                     termMatched = true;
-                    termScore = 95;
-                    inName = true;
+                    termScore = 92;
+                  } else if (rowAddressNorm.includes(tNorm)) {
+                    termMatched = true;
+                    termScore = 90;
+                  }
+                }
+
+                if (!termMatched) {
+                  allTermsMatched = false;
+                  break;
+                }
+
+                totalTermScore += termScore;
+                if (inName) nameMatchesCount++;
+              }
+
+              if (allTermsMatched) {
+                const avg = totalTermScore / activeTerms.length;
+                if (nameMatchesCount === activeTerms.length) {
+                  score = Math.round(avg + 10);
+                } else if (nameMatchesCount > 0) {
+                  score = Math.round(avg);
+                } else {
+                  score = Math.round(avg - 5);
+                }
+              }
+            } else if (activeTerms.length === 1) {
+              const singleTerm = activeTerms[0];
+              const tLen = singleTerm.length;
+              const tSkel = activeTermSkels[0];
+
+              if (nameTokens.includes(singleTerm)) {
+                score = 100;
+              } else if (tLen >= 2 && nameTokens.some((nt) => nt.startsWith(singleTerm))) {
+                score = 98;
+              } else if (tLen >= 3 && cleanFullName.includes(singleTerm)) {
+                score = 97;
+              } else if (tLen >= 3 && tSkel.length >= 3) {
+                for (let nIdx = 0; nIdx < nameTokenSkels.length; nIdx++) {
+                  const ntSkel = nameTokenSkels[nIdx];
+                  if (ntSkel === tSkel || (ntSkel.length >= 4 && ntSkel.startsWith(tSkel))) {
+                    score = 95;
                     break;
                   }
                 }
               }
-
-              // 2. Match in Address / Location (if not matched in name)
-              if (!termMatched) {
-                if (tLen <= 2) {
-                  // Short 1-2 char tokens must NOT match inside words like "ถนน" or "แผนก"
-                  const validAddr = addrTokens.some((at) => {
-                    if (at === 'ถนน' || at === 'ถ.' || at.startsWith('ถนน') || at.startsWith('ถ.')) {
-                      return false;
-                    }
-                    return at === tNorm || at.startsWith(tNorm);
-                  });
-                  if (validAddr) {
-                    termMatched = true;
-                    termScore = 90;
-                  }
-                } else {
-                  // For token len >= 3
-                  if (addrTokens.some((at) => at === tNorm || at.includes(tNorm))) {
-                    termMatched = true;
-                    termScore = 92;
-                  } else if (addrClean.includes(tNorm)) {
-                    termMatched = true;
-                    termScore = 90;
-                  }
-                }
+              if (
+                score < 92 &&
+                tLen >= 3 &&
+                (addrTokens.some((at) => at === singleTerm || at.includes(singleTerm)) ||
+                  rowAddressNorm.includes(singleTerm))
+              ) {
+                score = 92;
               }
-
-              if (!termMatched) {
-                allTermsMatched = false;
-                break;
-              }
-
-              totalTermScore += termScore;
-              if (inName) nameMatchesCount++;
-            }
-
-            if (allTermsMatched) {
-              const avg = totalTermScore / activeTerms.length;
-              if (nameMatchesCount === activeTerms.length) {
-                score = Math.round(avg + 10); // All terms matched in name (e.g. First name + Last name)
-              } else if (nameMatchesCount > 0) {
-                score = Math.round(avg); // Name + Location match
-              } else {
-                score = Math.round(avg - 5);
-              }
-            }
-          } else if (activeTerms.length === 1) {
-            // Single-term query (e.g. "จันหอม")
-            const singleTerm = activeTerms[0].toLowerCase().trim();
-            const tLen = singleTerm.length;
-            const tSkel = getThaiPhoneticSkeleton(singleTerm);
-
-            if (nameTokens.some((nt) => nt === singleTerm)) {
-              score = 100;
-            } else if (tLen >= 2 && nameTokens.some((nt) => nt.startsWith(singleTerm))) {
-              score = 98;
-            } else if (tLen >= 3 && cleanFullName.includes(singleTerm)) {
-              score = 97;
-            } else if (tLen >= 3 && tSkel.length >= 3) {
-              for (const nt of nameTokens) {
-                const ntSkel = getThaiPhoneticSkeleton(nt);
-                if (ntSkel === tSkel || (ntSkel.length >= 4 && ntSkel.startsWith(tSkel))) {
-                  score = 95;
-                  break;
-                }
-              }
-            } else if (tLen >= 3 && (addrTokens.some((at) => at === singleTerm || at.includes(singleTerm)) || addrClean.includes(singleTerm))) {
-              score = 92;
             }
           }
-        }
 
-        // E. Fallback: Thai phonetic similarity on name ONLY for single-word queries of length >= 3
-        if (score < 95 && activeTerms.length === 1 && activeTerms[0].length >= 3) {
-          const thaiScore = calculateThaiSimilarity(
-            raw,
-            item.compactFields.fullName,
-            item.rowNameAddrNorm,
-            item.fullNameSkel,
-            item.rowNameAddrSkel
-          );
-          if (thaiScore >= 95) {
-            score = thaiScore;
+          // E. Fallback: Thai phonetic similarity on name ONLY for single-word queries of length >= 3
+          if (score < 95 && isSingleLongTerm) {
+            const thaiScore = calculateThaiSimilarity(
+              raw,
+              rawSkel,
+              rawFirstChar,
+              activeTerms,
+              activeTermSkels,
+              item
+            );
+            if (thaiScore >= 95) {
+              score = thaiScore;
+            }
           }
-        }
 
-        if (score >= 95) {
-          matched.push({ ...item, matchScore: score });
+          if (score >= 95) {
+            matched.push({ ...item, matchScore: score });
+          }
         }
       }
-    }
 
-    matched.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+      matched.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
 
-    let summaryLabel = '';
-    if (detectedType === 'house_only') {
-      summaryLabel = `บ้านเลขที่: ${raw}`;
-    } else if (detectedType === 'ca') {
-      summaryLabel = `เลข CA: ${pureDigits}`;
-    } else if (detectedType === 'meter') {
-      summaryLabel = `มิเตอร์: ${pureDigits}`;
-    } else if (detectedType === 'address') {
-      summaryLabel = `ที่อยู่: ${raw}`;
-    } else {
-      summaryLabel = `ค้นหา: ${raw}`;
-    }
-
-    return { matched, summaryLabel, detectedType };
-  }, [indexedRecords]);
-
-  // Instant Chat submit handler
-  const handleSendChatMessage = useCallback((textToSend: string, isHouseOnlyFilter = isHouseFilterActive) => {
-    const query = textToSend.trim();
-    if (!query || isAiThinking) return;
-
-    addToSearchHistory(query);
-
-    const userMsgId = Date.now().toString();
-    const userMsg: ChatMessage = {
-      id: userMsgId,
-      sender: 'user',
-      text: query,
-      timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
-    };
-
-    setIsAiThinking(true);
-    setChatMessages((prev) => [...prev, userMsg]);
-
-    setTimeout(() => {
-      const { matched: matchedResults, summaryLabel, detectedType } = smartFilterRecords(query, isHouseOnlyFilter);
-
-      const topMatch = matchedResults[0];
-
-      let replyText = '';
-      if (matchedResults.length > 0) {
-        if (detectedType === 'house_only') {
-          replyText = `พบข้อมูลบ้านเลขที่ ${matchedResults.length} รายการ`;
-        } else {
-          replyText = `พบข้อมูลผู้ใช้ไฟ ${matchedResults.length} รายการ`;
-        }
-        if (topMatch && topMatch.matchScore && topMatch.matchScore < 100 && topMatch.matchScore >= 95) {
-          replyText += ` (ความแม่นยำ ~${topMatch.matchScore}%)`;
-        }
+      let summaryLabel = '';
+      if (detectedType === 'house_only') {
+        summaryLabel = `บ้านเลขที่: ${raw}`;
+      } else if (detectedType === 'ca') {
+        summaryLabel = `เลข CA: ${pureDigits}`;
+      } else if (detectedType === 'meter') {
+        summaryLabel = `มิเตอร์: ${pureDigits}`;
+      } else if (detectedType === 'address') {
+        summaryLabel = `ที่อยู่: ${raw}`;
       } else {
-        if (detectedType === 'house_only') {
+        summaryLabel = `ค้นหา: ${raw}`;
+      }
+
+      return { matched, summaryLabel, detectedType };
+    },
+    [indexedRecords]
+  );
+
+  const handleSendChatMessage = useCallback(
+    (textToSend: string, isHouseOnlyFilter = isHouseFilterActive) => {
+      const query = textToSend.trim();
+      if (!query || isAiThinking) return;
+
+      addToSearchHistory(query);
+
+      const userMsg: ChatMessage = {
+        id: Date.now().toString(),
+        sender: 'user',
+        text: query,
+        timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+      };
+
+      setIsAiThinking(true);
+      setChatMessages((prev) => [...prev, userMsg]);
+
+      requestAnimationFrame(() => {
+        const { matched: matchedResults, summaryLabel, detectedType } = smartFilterRecords(
+          query,
+          isHouseOnlyFilter
+        );
+
+        const topMatch = matchedResults[0];
+        let replyText = '';
+        if (matchedResults.length > 0) {
+          replyText =
+            detectedType === 'house_only'
+              ? `พบข้อมูลบ้านเลขที่ ${matchedResults.length} รายการ`
+              : `พบข้อมูลผู้ใช้ไฟ ${matchedResults.length} รายการ`;
+          if (topMatch && topMatch.matchScore && topMatch.matchScore < 100 && topMatch.matchScore >= 95) {
+            replyText += ` (ความแม่นยำ ~${topMatch.matchScore}%)`;
+          }
+        } else if (detectedType === 'house_only') {
           replyText = `ไม่พบข้อมูลบ้านเลขที่ "${query}"`;
         } else if (detectedType === 'ca') {
           replyText = `ไม่พบข้อมูลเลข CA "${query}"`;
@@ -2336,21 +2377,22 @@ export default function App() {
         } else {
           replyText = `ไม่พบข้อมูลที่ตรงกับ "${query}"`;
         }
-      }
 
-      const aiMsg: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        sender: 'ai',
-        text: replyText,
-        timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
-        results: matchedResults,
-        extractedSummary: summaryLabel
-      };
+        const aiMsg: ChatMessage = {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: replyText,
+          timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+          results: matchedResults,
+          extractedSummary: summaryLabel
+        };
 
-      setChatMessages((prev) => [...prev, aiMsg]);
-      setIsAiThinking(false);
-    }, 16);
-  }, [addToSearchHistory, isAiThinking, isHouseFilterActive, smartFilterRecords]);
+        setChatMessages((prev) => [...prev, aiMsg]);
+        setIsAiThinking(false);
+      });
+    },
+    [addToSearchHistory, isAiThinking, isHouseFilterActive, smartFilterRecords]
+  );
 
   const clearChatHistory = useCallback(() => {
     try {
@@ -2366,7 +2408,11 @@ export default function App() {
     ]);
   }, [WELCOME_MSG_TEXT]);
 
-  const [shareModalItem, setShareModalItem] = useState<{ fields: CompactFields; lat: string | null; lon: string | null } | null>(null);
+  const [shareModalItem, setShareModalItem] = useState<{
+    fields: CompactFields;
+    lat: string | null;
+    lon: string | null;
+  } | null>(null);
 
   const handleOpenMap = useCallback((lat: string, lon: string) => {
     const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
@@ -2383,142 +2429,120 @@ export default function App() {
     <>
       {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
       <ShareModal item={shareModalItem} onClose={() => setShareModalItem(null)} />
-      <div className={`w-full bg-[#0B0F19] dark:bg-[#070A12] text-slate-100 font-sans flex flex-col items-center select-none transition-colors duration-300 ${
-        activeTab === 'search'
-          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden p-2 pb-[66px]'
-          : 'min-h-screen p-2 sm:p-4 pb-28 justify-between'
-      }`}>
-      
-      {/* MOBILE-FIRST HEADER */}
-      <HeaderSection
-        totalRecordsCount={allRecords.length}
-        loading={loading}
-        isSyncing={isSyncing}
-        isDarkMode={isDarkMode}
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        onForceSync={handleForceSync}
-        onClearChat={clearChatHistory}
-        onShowSplash={handleShowSplash}
-        onToggleTheme={toggleTheme}
-      />
+      <div
+        className={`w-full bg-[#0B0F19] dark:bg-[#070A12] text-slate-100 font-sans flex flex-col items-center select-none transition-colors duration-300 ${
+          activeTab === 'search'
+            ? 'h-[100dvh] max-h-[100dvh] overflow-hidden p-2 pb-[66px]'
+            : 'min-h-screen p-2 sm:p-4 pb-28 justify-between'
+        }`}
+      >
+        {activeTab === 'home' && (
+          <>
+            <HeaderSection
+              loading={loading}
+              isSyncing={isSyncing}
+              isDarkMode={isDarkMode}
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onForceSync={handleForceSync}
+              onClearChat={clearChatHistory}
+              onShowSplash={handleShowSplash}
+              onToggleTheme={toggleTheme}
+            />
 
-      {/* SYNC & NETWORK STATUS BAR */}
-      <SyncStatusBar
-        lastSyncFullDate={lastSyncFullDate}
-        lastUpdated={lastUpdated}
-        syncStatus={syncStatus}
-        isOffline={isOffline}
-      />
+            <SyncStatusBar
+              lastSyncFullDate={lastSyncFullDate}
+              lastUpdated={lastUpdated}
+              syncStatus={syncStatus}
+              isOffline={isOffline}
+            />
 
-      {/* TAB 1: HOME DASHBOARD */}
-      {activeTab === 'home' && (
-        <HomeTab
-          totalRecordsCount={allRecords.length}
-          recloserLogs={recloserLogs}
-          syncStatus={syncStatus}
-          isOffline={isOffline}
-          lastSyncFullDate={lastSyncFullDate}
-          onNavigateTab={handleTabChange}
-        />
-      )}
+            <HomeTab
+              totalRecordsCount={allRecords.length}
+              recloserLogs={recloserLogs}
+              isOffline={isOffline}
+              lastSyncFullDate={lastSyncFullDate}
+              onNavigateTab={handleTabChange}
+            />
+          </>
+        )}
 
-      {/* TAB 2: SEARCH CONSUMER GPS & METERS */}
-      {activeTab === 'search' && (
-        <main className="w-full max-w-md mx-auto flex-1 min-h-0 bg-slate-900/90 dark:bg-slate-950/90 border border-slate-800 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-xl flex flex-col overflow-hidden relative">
-          
-          {/* MESSAGES SCROLL AREA */}
-          <div 
-            ref={chatContainerRef}
-            className="flex-1 min-h-0 p-1.5 sm:p-2.5 overflow-y-auto overflow-x-hidden space-y-2 scroll-smooth w-full max-w-full"
-          >
-            {/* Top 3D Animated Mascot Widget */}
-            <PeaBot3DMascot isThinking={isAiThinking} />
+        {activeTab === 'search' && (
+          <main className="w-full max-w-md mx-auto flex-1 min-h-0 bg-slate-900/90 dark:bg-slate-950/90 border border-slate-800 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-xl flex flex-col overflow-hidden relative">
+            <div
+              ref={chatContainerRef}
+              className="flex-1 min-h-0 p-1.5 sm:p-2.5 overflow-y-auto overflow-x-hidden space-y-2 scroll-smooth w-full max-w-full"
+            >
+              <PeaBot3DMascot isThinking={isAiThinking} onClearChat={clearChatHistory} />
 
-            {chatMessages.map((msg) => (
-              <ChatMessageBubble
-                key={msg.id}
-                msg={msg}
-                onOpenMap={handleOpenMap}
-                onShare={handleShare}
-              />
-            ))}
+              {chatMessages.map((msg) => (
+                <ChatMessageBubble
+                  key={msg.id}
+                  msg={msg}
+                  onOpenMap={handleOpenMap}
+                  onShare={handleShare}
+                />
+              ))}
 
-            {/* AI Thinking Indicator */}
-            {isAiThinking && (
-              <div className="flex items-center gap-2.5 text-xs font-bold text-amber-300 animate-pulse p-2 bg-slate-900/90 rounded-2xl border border-amber-500/40 w-fit shadow-md">
-                <div className="w-6 h-6 rounded-lg overflow-hidden shrink-0 border border-amber-400 animate-bounce">
-                  <img src={peaBotMascotImg} alt="PEA Bot 3D" className="w-full h-full object-cover" />
+              {isAiThinking && (
+                <div className="flex items-center gap-2.5 text-xs font-bold text-amber-300 animate-pulse p-2 bg-slate-900/90 rounded-2xl border border-amber-500/40 w-fit shadow-md">
+                  <div className="w-6 h-6 rounded-lg overflow-hidden shrink-0 border border-amber-400 animate-bounce">
+                    <img src={peaBotMascotImg} alt="PEA Bot 3D" className="w-full h-full object-cover" />
+                  </div>
+                  <span className="flex items-center gap-1">
+                    <span>กำลังค้นหาพิกัด...</span>
+                    <span className="text-yellow-400 animate-spin">⚡</span>
+                  </span>
                 </div>
-                <span className="flex items-center gap-1">
-                  <span>กำลังค้นหาพิกัด...</span>
-                  <span className="text-yellow-400 animate-spin">⚡</span>
-                </span>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
 
-          {/* SEARCH HISTORY BAR */}
-          <SearchHistorySection
-            history={searchHistory}
-            onSelectQuery={handleSendChatMessage}
-            onClearHistory={clearSearchHistory}
-            onRemoveItem={removeSearchHistoryItem}
+            <SearchHistorySection
+              history={searchHistory}
+              onSelectQuery={handleSendChatMessage}
+              onClearHistory={clearSearchHistory}
+              onRemoveItem={removeSearchHistoryItem}
+            />
+
+            <SearchInputBar
+              onSend={handleSendChatMessage}
+              isAiThinking={isAiThinking}
+              isHouseFilterActive={isHouseFilterActive}
+              onToggleHouseFilter={handleToggleHouseFilter}
+              chatInputText={chatInputText}
+              setChatInputText={setChatInputText}
+              inputRef={searchInputRef}
+            />
+          </main>
+        )}
+
+        {activeTab === 'patrol_work' && <RecloserWorkTab />}
+
+        {activeTab === 'recloser' && (
+          <RecloserTab
+            recloserLogs={recloserLogs}
+            onSaveLog={handleSaveRecloserLog}
+            onDeleteLog={handleDeleteRecloserLog}
+            onDeleteBatchLogs={handleDeleteBatchRecloserLogs}
+            isSyncing={isRecloserSyncing}
+            lastSyncTime={recloserLastSync}
+            cloudConnected={recloserCloudConnected}
+            onRefresh={handleManualRecloserRefresh}
           />
+        )}
 
-          {/* STICKY BOTTOM INPUT BAR WITH PUSH UI FILTER */}
-          <SearchInputBar
-            onSend={handleSendChatMessage}
-            isAiThinking={isAiThinking}
-            isHouseFilterActive={isHouseFilterActive}
-            onToggleHouseFilter={handleToggleHouseFilter}
-            chatInputText={chatInputText}
-            setChatInputText={setChatInputText}
-            inputRef={searchInputRef}
-          />
+        {activeTab !== 'search' && (
+          <footer className="text-[10px] font-bold text-slate-500 text-center py-1 mb-2">
+            PEA Smart Field Operations • การไฟฟ้าส่วนภูมิภาค สาขาอำเภอ ท่าคันโท
+          </footer>
+        )}
 
-        </main>
-      )}
-
-      {/* TAB 3: STREETLIGHT SURVEY (สำรวจโคมไฟ) */}
-      {activeTab === 'streetlight' && (
-        <StreetlightTab />
-      )}
-
-      {/* TAB 4: PATROL WORK */}
-      {(activeTab === 'patrol_work' || activeTab === 'recloser_work') && (
-        <RecloserWorkTab />
-      )}
-
-      {/* TAB 5: RECLOSER LOGGING */}
-      {activeTab === 'recloser' && (
-        <RecloserTab
-          recloserLogs={recloserLogs}
-          onSaveLog={handleSaveRecloserLog}
-          onDeleteLog={handleDeleteRecloserLog}
-          onDeleteBatchLogs={handleDeleteBatchRecloserLogs}
-          isSyncing={isRecloserSyncing}
-          lastSyncTime={recloserLastSync}
-          cloudConnected={recloserCloudConnected}
-          onRefresh={handleManualRecloserRefresh}
+        <BottomNavBar
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          recloserCount={recloserLogs.length}
         />
-      )}
-
-      {/* FOOTER (Shown on Home and Recloser tabs) */}
-      {activeTab !== 'search' && (
-        <footer className="text-[10px] font-bold text-slate-500 text-center py-1 mb-2">
-          PEA Smart Field Operations • การไฟฟ้าส่วนภูมิภาค สาขาอำเภอ ท่าคันโท
-        </footer>
-      )}
-
-      {/* BOTTOM NAVIGATION BAR */}
-      <BottomNavBar
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        recloserCount={recloserLogs.length}
-      />
-
-    </div>
+      </div>
     </>
   );
 }

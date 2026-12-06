@@ -292,73 +292,13 @@ export function sequenceRoute(
 }
 
 /**
- * Generates a formatted text summary for sharing in LINE or field chats
- */
-export function generateRouteSummaryText(
-  plan: RoutePlan,
-  villageName: string,
-  sortMode: RouteSortMode = 'nearest_from_user'
-): string {
-  const modeNames: Record<RouteSortMode, string> = {
-    nearest_from_user: 'เรียงจากจุดที่คุณอยู่ (ใกล้ ➔ ไกล)',
-    nearest_chain: 'เส้นทางแวะต่อเนื่อง (แวะจุดใกล้สุดต่อกันไป)'
-  };
-
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('th-TH', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  });
-
-  let text = `⚡ ลำดับสำรวจโคมไฟ (จัดเรียงจากจุดที่อยู่ปัจจุบัน: ใกล้ ➔ ไกล) ⚡\n`;
-  text += `📅 วันที่: ${dateStr}\n`;
-  if (villageName && villageName !== 'all') {
-    text += `🏘️ หมู่บ้าน: ${villageName}\n`;
-  }
-  text += `🧭 ลำดับ: ${modeNames[sortMode]}\n`;
-  text += `🔢 รวมหม้อแปลง: ${plan.stops.length} เครื่อง`;
-  if (plan.closestDistanceMeters !== null) {
-    text += `\n📍 ใกล้ที่สุด: ${formatDistance(plan.closestDistanceMeters)}`;
-  }
-  if (plan.farthestDistanceMeters !== null) {
-    text += ` | ไกลที่สุด: ${formatDistance(plan.farthestDistanceMeters)}`;
-  }
-  text += `\n─────────────────────\n`;
-
-  plan.stops.forEach((stop) => {
-    const tr = stop.transformer;
-    const isFirst = stop.stopNumber === 1;
-    const prefix = isFirst ? '🚩 จุดที่ 1 (ใกล้สุด)' : `➡️ จุดที่ ${stop.stopNumber}`;
-
-    text += `${prefix}: ${tr.peano} (${tr.kva} kVA)\n`;
-    text += `   📍 ${tr.location}\n`;
-    if (stop.distanceFromUserMeters !== null) {
-      text += `   📏 ห่างจากจุดคุณ: ${formatDistance(stop.distanceFromUserMeters)}\n`;
-    } else if (stop.distanceFromPrevMeters !== null) {
-      text += `   📏 ระยะห่าง: ${formatDistance(stop.distanceFromPrevMeters)}\n`;
-    }
-    if (stop.coords) {
-      text += `   🗺️ พิกัด: ${stop.coords.lat.toFixed(6)}, ${stop.coords.lng.toFixed(6)}\n`;
-    }
-    text += `\n`;
-  });
-
-  if (plan.googleMapsUrl) {
-    text += `─────────────────────\n`;
-    text += `🗺️ นำทางด้วย Google Maps:\n${plan.googleMapsUrl}`;
-  }
-
-  return text;
-}
-
-/**
- * Generates a formatted text summary specifically for Recloser Work field teams
+ * Generates a formatted text summary specifically for Patrol Work field teams
  */
 export function generateRecloserWorkSummaryText(
   plan: RoutePlan,
   villageName: string,
-  sortMode: RouteSortMode = 'nearest_from_user'
+  sortMode: RouteSortMode = 'nearest_from_user',
+  selectedKva: 'all' | number = 'all'
 ): string {
   const modeNames: Record<RouteSortMode, string> = {
     nearest_from_user: 'เรียงตามระยะห่างจริงจากจุดคุณ (ใกล้ ➔ ไกล)',
@@ -376,6 +316,9 @@ export function generateRecloserWorkSummaryText(
   text += `📅 วันที่: ${dateStr}\n`;
   if (villageName && villageName !== 'all') {
     text += `🏘️ หมู่บ้าน: ${villageName}\n`;
+  }
+  if (selectedKva !== 'all') {
+    text += `⚡ ขนาดหม้อแปลง: ${selectedKva} kVA\n`;
   }
   text += `🧭 รูปแบบเส้นทาง: ${modeNames[sortMode]}\n`;
   text += `🔢 จำนวนหม้อแปลงที่กำลังดำเนินการ: ${plan.stops.length} เครื่อง`;

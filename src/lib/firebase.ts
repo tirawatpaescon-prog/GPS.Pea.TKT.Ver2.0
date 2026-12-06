@@ -3,6 +3,7 @@ import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   doc,
+  getDocFromServer,
   setDoc,
   deleteDoc,
   collection,
@@ -10,11 +11,10 @@ import {
   getDocs,
   writeBatch,
   query,
-  orderBy,
-  limit
+  orderBy
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { RecloserLog, StreetlightSurveyStatusType, RecloserWorkStatusType } from '../types';
+import { RecloserLog, RecloserWorkStatusType } from '../types';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
@@ -71,136 +71,24 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-export interface SurveyStatusRecord {
-  peano: string;
-  status: StreetlightSurveyStatusType;
-  updatedAt: number;
-  village?: string;
+// Validate initial Firestore connectivity without blocking startup
+async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
 }
+testConnection();
 
-const COLLECTION_NAME = 'streetlight_surveys';
 const RECLOSER_COLLECTION = 'recloser_logs';
-
-/**
- * Real-time listener for all streetlight surveys.
- * Automatically receives updates whenever ANY mobile device makes a change.
- */
-export function subscribeToStreetlightSurveys(
-  onUpdate: (data: Record<string, { status: StreetlightSurveyStatusType; updatedAt: number }>) => void,
-  onError?: (err: any) => void
-): () => void {
-  const colRef = collection(db, COLLECTION_NAME);
-
-  const unsubscribe = onSnapshot(
-    colRef,
-    (snapshot) => {
-      const results: Record<string, { status: StreetlightSurveyStatusType; updatedAt: number }> = {};
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        if (data && data.peano && data.status) {
-          const validStatus: StreetlightSurveyStatusType =
-            data.status === 'สำรวจแล้ว' || data.status === 'กำลังดำเนินการ'
-              ? data.status
-              : 'ยังไม่สำรวจ';
-          results[data.peano] = {
-            status: validStatus,
-            updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now()
-          };
-        }
-      });
-      onUpdate(results);
-    },
-    (err) => {
-      if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(err, OperationType.GET, COLLECTION_NAME);
-      }
-      console.warn('[Firebase] Firestore onSnapshot operating in cached/offline state:', err?.message || err);
-      if (onError) onError(err);
-    }
-  );
-
-  return unsubscribe;
-}
-
-/**
- * Updates status for a single transformer in Firestore Cloud Database.
- * This instantly broadcasts to all other devices.
- */
-export async function setTransformerSurveyStatus(
-  peano: string,
-  status: StreetlightSurveyStatusType,
-  village?: string
-): Promise<void> {
-  try {
-    const docRef = doc(db, COLLECTION_NAME, peano);
-    const updatedAt = Date.now();
-    await setDoc(
-      docRef,
-      {
-        peano,
-        status,
-        updatedAt,
-        ...(village ? { village } : {})
-      },
-      { merge: true }
-    );
-  } catch (err: any) {
-    if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(err, OperationType.WRITE, `${COLLECTION_NAME}/${peano}`);
-    }
-    console.warn('[Firebase] Warning setting survey status, falling back to local storage:', err?.message || err);
-    throw err;
-  }
-}
-
-/**
- * Batch updates or initializes multiple survey records in Firestore.
- */
-export async function bulkSetTransformerSurveyStatuses(
-  statuses: Record<string, { status: StreetlightSurveyStatusType; updatedAt: number; village?: string }>
-): Promise<void> {
-  const entries = Object.entries(statuses);
-  if (entries.length === 0) return;
-
-  try {
-    // Firestore batch limit is 500 operations per batch
-    const BATCH_SIZE = 400;
-    for (let i = 0; i < entries.length; i += BATCH_SIZE) {
-      const chunk = entries.slice(i, i + BATCH_SIZE);
-      const batch = writeBatch(db);
-
-      for (const [peano, item] of chunk) {
-        const docRef = doc(db, COLLECTION_NAME, peano);
-        batch.set(
-          docRef,
-          {
-            peano,
-            status: item.status,
-            updatedAt: item.updatedAt || Date.now(),
-            ...(item.village ? { village: item.village } : {})
-          },
-          { merge: true }
-        );
-      }
-
-      await batch.commit();
-    }
-  } catch (err: any) {
-    if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(err, OperationType.WRITE, COLLECTION_NAME);
-    }
-    console.warn('[Firebase] Warning bulk updating statuses:', err?.message || err);
-    throw err;
-  }
-}
-
-// ==========================================
-// RECLOSER WORK COLLECTION & SYNC METHODS
-// ==========================================
 export const RECLOSER_WORK_COLLECTION = 'recloser_work';
 
 /**
- * Real-time listener for Recloser Work status.
+ * Real-time listener for Patrol Work status.
  * Automatically synchronizes across all mobile field devices.
  */
 export function subscribeToRecloserWorkSurveys(
@@ -232,7 +120,7 @@ export function subscribeToRecloserWorkSurveys(
       if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
         handleFirestoreError(err, OperationType.GET, RECLOSER_WORK_COLLECTION);
       }
-      console.warn('[Firebase] Recloser Work onSnapshot operating in cached/offline state:', err?.message || err);
+      console.warn('[Firebase] Patrol Work onSnapshot operating in cached/offline state:', err?.message || err);
       if (onError) onError(err);
     }
   );
@@ -241,7 +129,7 @@ export function subscribeToRecloserWorkSurveys(
 }
 
 /**
- * Updates status for a single transformer in Recloser Work.
+ * Updates status for a single transformer in Patrol Work.
  */
 export async function setRecloserWorkStatus(
   peano: string,
@@ -265,13 +153,13 @@ export async function setRecloserWorkStatus(
     if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.WRITE, `${RECLOSER_WORK_COLLECTION}/${peano}`);
     }
-    console.warn('[Firebase] Warning setting recloser work status:', err?.message || err);
+    console.warn('[Firebase] Warning setting patrol work status:', err?.message || err);
     throw err;
   }
 }
 
 /**
- * Batch updates or initializes multiple Recloser Work records.
+ * Batch updates or initializes multiple Patrol Work records.
  */
 export async function bulkSetRecloserWorkStatuses(
   statuses: Record<string, { status: RecloserWorkStatusType; updatedAt: number; village?: string }>
@@ -305,34 +193,8 @@ export async function bulkSetRecloserWorkStatuses(
     if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.WRITE, RECLOSER_WORK_COLLECTION);
     }
-    console.warn('[Firebase] Warning bulk updating recloser work statuses:', err?.message || err);
+    console.warn('[Firebase] Warning bulk updating patrol work statuses:', err?.message || err);
     throw err;
-  }
-}
-
-
-/**
- * Test connectivity to Firestore
- */
-export async function testFirestoreConnection(): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return false;
-  }
-  try {
-    const colRef = collection(db, COLLECTION_NAME);
-    const q = query(colRef, limit(1));
-    await getDocs(q);
-    return true;
-  } catch (err: any) {
-    // If not found or permission check, connection reached server
-    if (
-      err?.code === 'unavailable' ||
-      err?.message?.includes('offline') ||
-      err?.message?.includes('could not be completed')
-    ) {
-      return false;
-    }
-    return true;
   }
 }
 
@@ -485,4 +347,3 @@ export async function deleteBatchRecloserLogsFromFirestore(logIds: string[]): Pr
     throw err;
   }
 }
-

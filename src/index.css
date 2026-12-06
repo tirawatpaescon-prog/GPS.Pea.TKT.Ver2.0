@@ -3,17 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Prompt", "Sarabun", system-ui, -apple-system, sans-serif;
+  --font-sans: "Prompt", system-ui, -apple-system, sans-serif;
   --font-display: "Kanit", "Prompt", sans-serif;
-  
-  /* Soft Soothing Palette Colors */
-  --color-vibrant-bg: #EEF2F6;
-  --color-vibrant-dark: #1E293B;
-  --color-vibrant-purple: #6366F1;
-  --color-vibrant-purple-dark: #4338CA;
-  --color-vibrant-yellow: #FDE047;
-  --color-vibrant-blue: #0284C7;
-  --color-vibrant-emerald: #10B981;
 }
 
 /* Thai Typography Readability Optimization */
@@ -33,7 +24,7 @@ body {
   -ms-overflow-style: none;
 }
 
-/* Hide scrollbar for Chrome, Safari and Opera across all elements */
+/* Hide scrollbar across browsers */
 *::-webkit-scrollbar,
 html::-webkit-scrollbar,
 body::-webkit-scrollbar {
@@ -43,7 +34,6 @@ body::-webkit-scrollbar {
   background: transparent;
 }
 
-/* Hide scrollbar for IE, Edge and Firefox */
 * {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -68,146 +58,23 @@ p, span, label, input, button, textarea {
   line-height: 1.5;
 }
 
-/* Eye-Friendly Neo-Brutalist Card with Slate borders & Soft Indigo/Slate Shadows */
-.cyber-card {
-  background: #ffffff;
-  border: 3px solid #1E293B;
-  border-radius: 18px;
-  box-shadow: 4px 4px 0px 0px #334155;
-  color: #1E293B;
-  transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+/* Skip layout/paint work for off-screen result & transformer cards on mobile */
+.perf-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
 }
 
-.dark .cyber-card {
-  background: #1E293B;
-  border-color: #38BDF8;
-  box-shadow: 4px 4px 0px 0px #0284C7;
-  color: #F8FAFC;
-}
-
-@media (min-width: 640px) {
-  .cyber-card {
-    border-width: 4px;
-    border-radius: 24px;
-    box-shadow: 5px 5px 0px 0px #334155;
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
-  .dark .cyber-card {
-    box-shadow: 5px 5px 0px 0px #0284C7;
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-.cyber-card:hover {
-  transform: translate(-2px, -2px) rotate(-0.5deg);
-  box-shadow: 6px 6px 0px 0px #1E293B;
-}
-
-.dark .cyber-card:hover {
-  box-shadow: 6px 6px 0px 0px #38BDF8;
-}
-
-@media (min-width: 640px) {
-  .cyber-card:hover {
-    box-shadow: 7px 7px 0px 0px #1E293B;
-  }
-  .dark .cyber-card:hover {
-    box-shadow: 7px 7px 0px 0px #38BDF8;
-  }
-}
-
-/* Comic-Style Neo-Brutalist Buttons */
-.cyber-btn {
-  border: 3px solid #1E293B;
-  box-shadow: 3px 3px 0px 0px #1E293B;
-  border-radius: 12px;
-  transition: all 0.15s ease-in-out;
-}
-
-.dark .cyber-btn {
-  border-color: #38BDF8;
-  box-shadow: 3px 3px 0px 0px #0284C7;
-}
-
-@media (min-width: 640px) {
-  .cyber-btn {
-    border-width: 4px;
-    box-shadow: 4px 4px 0px 0px #1E293B;
-    border-radius: 16px;
-  }
-  .dark .cyber-btn {
-    box-shadow: 4px 4px 0px 0px #0284C7;
-  }
-}
-
-.cyber-btn:active {
-  transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0px 0px #1E293B;
-}
-
-.dark .cyber-btn:active {
-  box-shadow: 1px 1px 0px 0px #0284C7;
-}
-
-/* Comic-Style inputs with thick border & shadow */
-.cyber-input {
-  border: 3px solid #1E293B;
-  box-shadow: 3px 3px 0px 0px #1E293B;
-  background-color: #ffffff;
-  color: #1E293B;
-}
-
-.dark .cyber-input {
-  border-color: #38BDF8;
-  box-shadow: 3px 3px 0px 0px #0284C7;
-  background-color: #0F172A;
-  color: #F8FAFC;
-}
-
-@media (min-width: 640px) {
-  .cyber-input {
-    border-width: 4px;
-    box-shadow: 4px 4px 0px 0px #1E293B;
-  }
-  .dark .cyber-input {
-    box-shadow: 4px 4px 0px 0px #0284C7;
-  }
-}
-
-.cyber-input:focus {
-  border-color: #6366F1;
-  outline: none;
-  box-shadow: 3px 3px 0px 0px #6366F1;
-}
-
-.dark .cyber-input:focus {
-  border-color: #38BDF8;
-  box-shadow: 3px 3px 0px 0px #38BDF8;
-}
-
-@media (min-width: 640px) {
-  .cyber-input:focus {
-    box-shadow: 4px 4px 0px 0px #6366F1;
-  }
-  .dark .cyber-input:focus {
-    box-shadow: 4px 4px 0px 0px #38BDF8;
-  }
-}
-
-/* Rotating spinner animation keyframes */
-@keyframes cyber-spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
-
-.animate-cyber-spin {
-  animation: cyber-spin 1s linear infinite;
-}
-
-/* Smooth pulse for live indicator */
-@keyframes cyber-pulse {
-  0%, 100% { opacity: 0.5; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.15); }
-}
-
-.animate-cyber-pulse {
-  animation: cyber-pulse 1.5s ease-in-out infinite;
+.animate-fadeIn {
+  animation: fadeIn 0.18s ease-out both;
 }
