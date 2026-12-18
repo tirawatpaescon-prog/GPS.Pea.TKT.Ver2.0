@@ -5,6 +5,7 @@ import { HomeTab } from './components/HomeTab';
 import { SplashScreen } from './components/SplashScreen';
 import { RecloserWorkTab } from './components/RecloserWorkTab';
 import { RecloserTab } from './components/RecloserTab';
+import { ServiceRequestTab } from './components/ServiceRequestTab';
 import {
   ActiveTab,
   ChatMessage,
@@ -46,7 +47,8 @@ import {
   ExternalLink,
   Filter,
   Zap,
-  Wrench
+  Wrench,
+  FilePlus2
 } from 'lucide-react';
 
 import peaBotMascotImg from './assets/images/pea_bot_mascot_1786454271309.jpg';
@@ -55,7 +57,7 @@ export type { PeaRecord, CompactFields, IndexedRecord, ChatMessage, HouseQueryPa
 
 const CSV_URL = '/assets/aistudio/Data_GPS_PEATKT_Update_6.12.69_1d9f4a00.csv';
 
-const VALID_TABS: ReadonlyArray<string> = ['home', 'search', 'patrol_work', 'recloser_work', 'recloser'];
+const VALID_TABS: ReadonlyArray<string> = ['home', 'search', 'service_request', 'patrol_work', 'recloser_work', 'recloser'];
 
 // Convert Thai digits (๐-๙) to Arabic digits (0-9)
 export const convertThaiDigitsToArabic = (text: string): string => {
@@ -515,6 +517,7 @@ const HeaderSection = React.memo(({
             <p className="text-[10px] font-bold text-slate-400 truncate">
               {activeTab === 'home' && 'ระบบงานภาคสนาม PEA.TKT'}
               {activeTab === 'search' && 'ค้นหาพิกัดผู้ใช้ไฟ'}
+              {activeTab === 'service_request' && 'คำร้องขอใช้ไฟ • ส่งออก / Google Drive'}
               {activeTab === 'patrol_work' && 'Patrol Work • ค้นหาตาม PEA หม้อแปลง'}
               {activeTab === 'recloser' && 'บันทึกค่า Recloser (7 จุดหลัก)'}
             </p>
@@ -560,57 +563,70 @@ const HeaderSection = React.memo(({
         </div>
       </div>
 
-      {/* TOP TAB SWITCHER PILLS (4 TABS) */}
-      <div className="grid grid-cols-4 gap-1 bg-slate-900/95 p-1 rounded-2xl border border-slate-800 text-[11px] font-bold shadow-inner">
+      {/* TOP TAB SWITCHER PILLS (5 TABS) */}
+      <div className="grid grid-cols-5 gap-0.5 bg-slate-900/95 p-1 rounded-2xl border border-slate-800 text-[10px] font-bold shadow-inner">
         <button
           type="button"
           onClick={() => onTabChange('home')}
-          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl transition-all cursor-pointer select-none min-w-0 ${
             activeTab === 'home'
               ? 'bg-purple-600 text-white font-black shadow-md shadow-purple-600/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Home className="w-3.5 h-3.5 shrink-0" />
+          <Home className="w-3 h-3 shrink-0" />
           <span className="truncate">หน้าหลัก</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('search')}
-          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl transition-all cursor-pointer select-none min-w-0 ${
             activeTab === 'search'
               ? 'bg-cyan-500 text-slate-950 font-black shadow-md shadow-cyan-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">ค้นหาผู้ใช้ไฟ</span>
+          <Search className="w-3 h-3 shrink-0" />
+          <span className="truncate">ค้นหา</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onTabChange('service_request')}
+          className={`flex items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl transition-all cursor-pointer select-none min-w-0 ${
+            activeTab === 'service_request'
+              ? 'bg-emerald-500 text-slate-950 font-black shadow-md shadow-emerald-500/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+          }`}
+        >
+          <FilePlus2 className="w-3 h-3 shrink-0" />
+          <span className="truncate">ขอใช้ไฟ</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('patrol_work')}
-          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl transition-all cursor-pointer select-none min-w-0 ${
             activeTab === 'patrol_work'
               ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Wrench className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Patrol Work</span>
+          <Wrench className="w-3 h-3 shrink-0" />
+          <span className="truncate">Patrol</span>
         </button>
 
         <button
           type="button"
           onClick={() => onTabChange('recloser')}
-          className={`flex items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer select-none ${
+          className={`flex items-center justify-center gap-0.5 px-1 py-1.5 rounded-xl transition-all cursor-pointer select-none min-w-0 ${
             activeTab === 'recloser'
               ? 'bg-orange-500 text-slate-950 font-black shadow-md shadow-orange-500/30'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Zap className="w-3.5 h-3.5 shrink-0" />
+          <Zap className="w-3 h-3 shrink-0" />
           <span className="truncate">Recloser</span>
         </button>
       </div>
@@ -2514,6 +2530,14 @@ export default function App() {
               inputRef={searchInputRef}
             />
           </main>
+        )}
+
+        {activeTab === 'service_request' && (
+          <ServiceRequestTab
+            totalRecordsCount={indexedRecords.length}
+            isDatabaseLoading={loading}
+            onSearchRecords={smartFilterRecords}
+          />
         )}
 
         {activeTab === 'patrol_work' && <RecloserWorkTab />}

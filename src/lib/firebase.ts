@@ -20,8 +20,11 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
 
-// Initialize Firestore directly with the provisioned database ID per integration specification
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Keep using the provisioned Firestore database ID even when firebase-applet-config.json is rewritten for OAuth
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-gpspeatkt-54ad34c7-1226-41b6-8579-cd145216e947';
+export const db = getFirestore(app, firestoreDatabaseId);
 
 export enum OperationType {
   CREATE = 'create',

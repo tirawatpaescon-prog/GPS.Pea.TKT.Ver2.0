@@ -7,7 +7,8 @@ import {
   WifiOff,
   Sparkles,
   ChevronRight,
-  Wrench
+  Wrench,
+  FilePlus2
 } from 'lucide-react';
 import { ActiveTab, RecloserLog } from '../types';
 import peaBotMascotImg from '../assets/images/pea_bot_mascot_1786454271309.jpg';
@@ -47,7 +48,7 @@ export const HomeTab: React.FC<HomeTabProps> = React.memo(({
               </span>
             </h1>
             <p className="text-xs text-slate-300 mt-1 font-medium">
-              ค้นหาพิกัดผู้ใช้ไฟ • แผนงาน Patrol Work • จดบันทึก Recloser
+              ค้นหาพิกัด • คำร้องขอใช้ไฟ • Patrol Work • Recloser
             </p>
           </div>
 
@@ -121,6 +122,32 @@ export const HomeTab: React.FC<HomeTabProps> = React.memo(({
             </div>
 
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-800 group-hover:bg-purple-600 group-hover:text-white text-slate-400 flex items-center justify-center shrink-0 transition-all">
+              <ChevronRight className="w-4 h-4" />
+            </div>
+          </div>
+        </div>
+
+        {/* FUNCTION 2: คำร้องขอใช้ไฟ */}
+        <div
+          id="btn-nav-service-request"
+          onClick={() => onNavigateTab('service_request')}
+          className="group relative overflow-hidden bg-gradient-to-r from-slate-900 via-emerald-950/50 to-slate-900 hover:from-emerald-950/90 hover:via-teal-950/80 hover:to-slate-900 border border-slate-800 hover:border-emerald-400/60 rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 cursor-pointer transition-all duration-200 shadow-md hover:shadow-emerald-900/30 active:scale-[0.98]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300 group-hover:bg-emerald-400 group-hover:text-slate-950 transition-all shadow-inner shrink-0">
+              <FilePlus2 className="w-5 h-5 sm:w-6 sm:h-6" />
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm sm:text-base font-black text-white group-hover:text-emerald-300 transition-colors truncate">
+                คำร้องขอใช้ไฟ
+              </h3>
+              <p className="text-xs text-slate-400 font-medium mt-0.5 line-clamp-1">
+                กรอกฟอร์ม • ค้น PEA ใกล้เคียง • แนบรูป 5 รูป • บันทึก Google Drive
+              </p>
+            </div>
+
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-800 group-hover:bg-emerald-400 group-hover:text-slate-950 text-slate-400 flex items-center justify-center shrink-0 transition-all">
               <ChevronRight className="w-4 h-4" />
             </div>
           </div>

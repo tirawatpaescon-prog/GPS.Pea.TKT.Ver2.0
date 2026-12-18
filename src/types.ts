@@ -82,7 +82,58 @@ export interface RecloserLog {
   createdAt: number;
 }
 
-export type ActiveTab = 'home' | 'search' | 'patrol_work' | 'recloser';
+export type ActiveTab = 'home' | 'search' | 'service_request' | 'patrol_work' | 'recloser';
 
 export type PatrolWorkStatusType = 'ยังไม่ดำเนินการ' | 'กำลังดำเนินการ' | 'รอนำเข้าระบบ' | 'ดำเนินการเสร็จสิ้น';
 export type RecloserWorkStatusType = PatrolWorkStatusType;
+
+export interface ServiceRequestPhoto {
+  id: string;
+  file: File;
+  previewUrl: string;
+  name: string;
+  size: number;
+}
+
+export interface ServiceRequestFormData {
+  fullName: string;
+  phone: string;
+  requestDate: string;
+  nearbyPeaMeter: string;
+  nearbyCa: string;
+  nearbyName: string;
+  nearbyAddress: string;
+  nearbyRoute: string;
+  latitude: string;
+  longitude: string;
+  notes: string;
+}
+
+export interface DriveFolderItem {
+  id: string;
+  name: string;
+  webViewLink?: string;
+  modifiedTime?: string;
+}
+
+export interface DriveUploadProgress {
+  step: number;
+  totalSteps: number;
+  label: string;
+}
+
+export interface DriveUploadResult {
+  folder: DriveFolderItem;
+  documentFile: {
+    id: string;
+    name: string;
+    webViewLink?: string;
+  };
+  uploadedPhotos: Array<{
+    id: string;
+    name: string;
+    webViewLink?: string;
+  }>;
+  usedHtmlFallback: boolean;
+}
+
