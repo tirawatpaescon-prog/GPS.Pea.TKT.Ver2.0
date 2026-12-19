@@ -95,7 +95,23 @@ export interface ServiceRequestPhoto {
   size: number;
 }
 
+export type ServiceRequestType = 'ขอใช้ไฟใหม่' | 'เพิ่มขนาดมิเตอร์' | 'ไฟชั่วคราวก่อสร้าง';
+
+export type ServiceRequestFolderStatusType =
+  | 'รอเข้าตรวจระบบไฟ'
+  | 'แก้ไข รอเข้าตรวจสอบใหม่'
+  | 'เรียบร้อย';
+
+export interface ServiceRequestFolderStatusRecord {
+  folderId: string;
+  folderName: string;
+  status: ServiceRequestFolderStatusType;
+  note?: string;
+  updatedAt: number;
+}
+
 export interface ServiceRequestFormData {
+  requestType: ServiceRequestType;
   fullName: string;
   phone: string;
   requestDate: string;
@@ -106,6 +122,7 @@ export interface ServiceRequestFormData {
   nearbyRoute: string;
   latitude: string;
   longitude: string;
+  nearbyMapsUrl?: string;
   notes: string;
 }
 

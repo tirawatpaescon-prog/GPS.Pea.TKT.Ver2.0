@@ -26,20 +26,28 @@ import {
   RefreshCw,
 
   ExternalLink,
-  Crosshair,
   RotateCcw,
   Calendar,
   Zap,
   Home,
-  StickyNote
+  StickyNote,
+  ChevronDown,
+  Tag,
+  Clock,
+  Wrench,
+  Trash2,
+  MessageSquareText
 } from 'lucide-react';
 import {
   DriveFolderItem,
   DriveUploadProgress,
   DriveUploadResult,
   IndexedRecord,
+  ServiceRequestFolderStatusRecord,
+  ServiceRequestFolderStatusType,
   ServiceRequestFormData,
-  ServiceRequestPhoto
+  ServiceRequestPhoto,
+  ServiceRequestType
 } from '../types';
 import {
   DriveApiError,
@@ -51,6 +59,11 @@ import {
   saveServiceRequestToDrive
 } from '../lib/googleDrive';
 import {
+  deleteServiceRequestFolderStatus,
+  setServiceRequestFolderStatus,
+  subscribeToServiceRequestFolderStatuses
+} from '../lib/firebase';
+import {
   buildGoogleMapsUrl,
   buildServiceRequestCsv,
   buildServiceRequestHtml,
@@ -59,11 +72,74 @@ import {
   formatFileSize,
   formatThaiDateTimeStamp,
   formatThaiModifiedTime,
+  resolveServiceRequestMapsUrl,
   triggerFileDownload
 } from '../utils/serviceRequestExport';
 
 const MAX_PHOTOS = 5;
 const MAX_SINGLE_PHOTO_BYTES = 20 * 1024 * 1024; // 20 MB guard per image
+const MAX_STATUS_NOTE_LENGTH = 500;
+
+const REQUEST_TYPE_OPTIONS: ServiceRequestType[] = [
+  'ขอใช้ไฟใหม่',
+  'เพิ่มขนาดมิเตอร์',
+  'ไฟชั่วคราวก่อสร้าง'
+];
+
+interface FolderStatusMeta {
+  value: ServiceRequestFolderStatusType;
+  shortLabel: string;
+  badgeClass: string;
+  optionActiveClass: string;
+  requiresNote?: boolean;
+  icon: React.FC<{ className?: string }>;
+}
+
+const FOLDER_STATUS_OPTIONS: FolderStatusMeta[] = [
+  {
+    value: 'รอเข้าตรวจระบบไฟ',
+    shortLabel: 'รอเข้าตรวจ',
+    badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-500/40',
+    optionActiveClass: 'bg-amber-500/20 border-amber-400 text-amber-200 ring-1 ring-amber-400/50',
+    icon: Clock
+  },
+  {
+    value: 'แก้ไข รอเข้าตรวจสอบใหม่',
+    shortLabel: 'แก้ไข',
+    badgeClass: 'bg-rose-950/80 text-rose-300 border-rose-500/40',
+    optionActiveClass: 'bg-rose-500/20 border-rose-400 text-rose-200 ring-1 ring-rose-400/50',
+    requiresNote: true,
+    icon: Wrench
+  },
+  {
+    value: 'เรียบร้อย',
+    shortLabel: 'เรียบร้อย',
+    badgeClass: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
+    optionActiveClass: 'bg-emerald-500/20 border-emerald-400 text-emerald-200 ring-1 ring-emerald-400/50',
+    icon: CheckCircle2
+  }
+];
+
+const FOLDER_STATUS_MAP: Record<ServiceRequestFolderStatusType, FolderStatusMeta> = {
+  รอเข้าตรวจระบบไฟ: FOLDER_STATUS_OPTIONS[0],
+  'แก้ไข รอเข้าตรวจสอบใหม่': FOLDER_STATUS_OPTIONS[1],
+  เรียบร้อย: FOLDER_STATUS_OPTIONS[2]
+};
+
+type FolderStatusFilter = 'all' | 'unset' | ServiceRequestFolderStatusType;
+
+const formatThaiUpdatedAt = (timestamp?: number): string => {
+  if (!timestamp) return '';
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'short',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+};
 
 const getTodayIsoDate = (): string => {
   const now = new Date();
@@ -72,6 +148,7 @@ const getTodayIsoDate = (): string => {
 };
 
 const createInitialFormData = (): ServiceRequestFormData => ({
+  requestType: 'ขอใช้ไฟใหม่',
   fullName: '',
   phone: '',
   requestDate: getTodayIsoDate(),
@@ -82,6 +159,7 @@ const createInitialFormData = (): ServiceRequestFormData => ({
   nearbyRoute: '',
   latitude: '',
   longitude: '',
+  nearbyMapsUrl: '',
   notes: ''
 });
 
@@ -140,8 +218,17 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   const [hasSearchedNearby, setHasSearchedNearby] = useState(false);
   const [nearbyResults, setNearbyResults] = useState<IndexedRecord[]>([]);
   const [nearbyVisibleCount, setNearbyVisibleCount] = useState(12);
-  const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+
+  // Saved Folder Inspection Statuses (real-time synced via Firestore)
+  const [folderStatuses, setFolderStatuses] = useState<Record<string, ServiceRequestFolderStatusRecord>>({});
+  const [statusFilter, setStatusFilter] = useState<FolderStatusFilter>('all');
+  const [statusModalFolder, setStatusModalFolder] = useState<DriveFolderItem | null>(null);
+  const [draftStatus, setDraftStatus] = useState<ServiceRequestFolderStatusType>('รอเข้าตรวจระบบไฟ');
+  const [draftNote, setDraftNote] = useState('');
+  const [statusModalError, setStatusModalError] = useState<string | null>(null);
+  const [isSavingStatus, setIsSavingStatus] = useState(false);
+  const [confirmClearStatus, setConfirmClearStatus] = useState(false);
 
   // Photos State (max 5)
   const [photos, setPhotos] = useState<ServiceRequestPhoto[]>([]);
@@ -165,6 +252,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   const [uploadResult, setUploadResult] = useState<DriveUploadResult | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedMapsLink, setCopiedMapsLink] = useState(false);
 
   // Export Preview Modal State
   const [isPreparingExport, setIsPreparingExport] = useState(false);
@@ -207,8 +295,25 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
     fetchSavedFolders();
   }, [fetchSavedFolders]);
 
+  // Real-time subscription to saved folder inspection statuses in Firestore
+  useEffect(() => {
+    const unsubscribe = subscribeToServiceRequestFolderStatuses(
+      (data) => setFolderStatuses(data),
+      () => {
+        // Keep last cached statuses when offline
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   const updateField = useCallback(<K extends keyof ServiceRequestFormData>(key: K, value: ServiceRequestFormData[K]) => {
-    setFormData((prev) => ({ ...prev, [key]: value }));
+    setFormData((prev) => {
+      const next: ServiceRequestFormData = { ...prev, [key]: value };
+      if (key === 'latitude' || key === 'longitude') {
+        next.nearbyMapsUrl = buildGoogleMapsUrl(next.latitude, next.longitude);
+      }
+      return next;
+    });
     setFormError(null);
   }, []);
 
@@ -231,23 +336,37 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   }, [searchQuery, isSearchingNearby, isDatabaseLoading, onSearchRecords]);
 
   const handleSelectNearbyRecord = useCallback((item: IndexedRecord) => {
-    const { compactFields, lat, lon } = item;
+    const { compactFields, lat, lon, record } = item;
+    const rawMeterFallback =
+      record['Pea meter'] ||
+      record['PEA METER'] ||
+      record['pea meter'] ||
+      record['หมายเลขเครื่องวัด'] ||
+      '';
+    const rawCaFallback = record['CA'] || record['ca'] || '';
+    const resolvedMeter = (compactFields.meter || rawMeterFallback || '').toString().trim();
+    const resolvedCa = (compactFields.ca || rawCaFallback || '').toString().trim();
+    const resolvedLat = (lat || '').trim();
+    const resolvedLon = (lon || '').trim();
+    const resolvedMapsUrl = buildGoogleMapsUrl(resolvedLat, resolvedLon);
+
     setFormData((prev) => ({
       ...prev,
-      nearbyPeaMeter: compactFields.meter || '',
-      nearbyCa: compactFields.ca || '',
-      nearbyName: compactFields.fullName || '',
-      nearbyAddress: compactFields.address || '',
-      nearbyRoute: compactFields.route || '',
-      latitude: lat || '',
-      longitude: lon || ''
+      nearbyPeaMeter: resolvedMeter,
+      nearbyCa: resolvedCa,
+      nearbyName: (compactFields.fullName || '').trim(),
+      nearbyAddress: (compactFields.address || '').trim(),
+      nearbyRoute: (compactFields.route || '').trim(),
+      latitude: resolvedLat,
+      longitude: resolvedLon,
+      nearbyMapsUrl: resolvedMapsUrl
     }));
     setFormError(null);
     setHasSearchedNearby(false);
     setNearbyResults([]);
-    setSearchQuery(compactFields.meter || compactFields.ca || compactFields.fullName || '');
-    if (!lat || !lon) {
-      setGpsNotice('รายการนี้ยังไม่มีพิกัดในฐานข้อมูล สามารถกด "ดึง GPS ปัจจุบัน" หรือกรอกพิกัดเองได้');
+    setSearchQuery(resolvedMeter || resolvedCa || compactFields.fullName || '');
+    if (!resolvedLat || !resolvedLon) {
+      setGpsNotice('รายการนี้ยังไม่มีพิกัดในฐานข้อมูล กรุณาเลือกมิเตอร์ใกล้เคียงอื่นที่มีพิกัด');
     } else {
       setGpsNotice(null);
     }
@@ -262,7 +381,8 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
       nearbyAddress: '',
       nearbyRoute: '',
       latitude: '',
-      longitude: ''
+      longitude: '',
+      nearbyMapsUrl: ''
     }));
     setSearchQuery('');
     setNearbyResults([]);
@@ -270,34 +390,70 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
     setGpsNotice(null);
   }, []);
 
-  const handleUseCurrentGps = useCallback(() => {
-    if (!navigator.geolocation) {
-      setGpsNotice('อุปกรณ์นี้ไม่รองรับการดึงพิกัด GPS');
+  const handleOpenStatusModal = useCallback(
+    (folder: DriveFolderItem) => {
+      const existing = folderStatuses[folder.id];
+      setStatusModalFolder(folder);
+      setDraftStatus(existing?.status || 'รอเข้าตรวจระบบไฟ');
+      setDraftNote(existing?.note || '');
+      setStatusModalError(null);
+      setConfirmClearStatus(false);
+    },
+    [folderStatuses]
+  );
+
+  const handleCloseStatusModal = useCallback(() => {
+    if (isSavingStatus) return;
+    setStatusModalFolder(null);
+    setStatusModalError(null);
+    setConfirmClearStatus(false);
+  }, [isSavingStatus]);
+
+  const handleSaveFolderStatus = useCallback(async () => {
+    if (!statusModalFolder) return;
+    const trimmedNote = draftNote.trim();
+    if (draftStatus === 'แก้ไข รอเข้าตรวจสอบใหม่' && !trimmedNote) {
+      setStatusModalError('กรุณากรอกหมายเหตุก่อนบันทึกสถานะ "แก้ไข รอเข้าตรวจสอบใหม่"');
       return;
     }
-    setIsLocatingGps(true);
-    setGpsNotice(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setFormData((prev) => ({
-          ...prev,
-          latitude: pos.coords.latitude.toFixed(6),
-          longitude: pos.coords.longitude.toFixed(6)
-        }));
-        setIsLocatingGps(false);
-        setGpsNotice(`ดึงพิกัดปัจจุบันแล้ว (ความแม่นยำ ±${Math.round(pos.coords.accuracy)} ม.)`);
-      },
-      (err) => {
-        setIsLocatingGps(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsNotice('ไม่ได้รับอนุญาตให้เข้าถึงตำแหน่ง GPS กรุณาเปิดสิทธิ์ตำแหน่ง');
-        } else {
-          setGpsNotice('ไม่สามารถดึงพิกัด GPS ได้ในขณะนี้ กรุณาลองใหม่');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
-  }, []);
+    setIsSavingStatus(true);
+    setStatusModalError(null);
+    try {
+      const saved = await setServiceRequestFolderStatus({
+        folderId: statusModalFolder.id,
+        folderName: statusModalFolder.name,
+        status: draftStatus,
+        note: trimmedNote
+      });
+      setFolderStatuses((prev) => ({ ...prev, [saved.folderId]: saved }));
+      setStatusModalFolder(null);
+      setConfirmClearStatus(false);
+    } catch (err) {
+      setStatusModalError(err instanceof Error ? err.message : 'บันทึกสถานะไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsSavingStatus(false);
+    }
+  }, [draftNote, draftStatus, statusModalFolder]);
+
+  const handleClearFolderStatus = useCallback(async () => {
+    if (!statusModalFolder) return;
+    setIsSavingStatus(true);
+    setStatusModalError(null);
+    try {
+      await deleteServiceRequestFolderStatus(statusModalFolder.id);
+      setFolderStatuses((prev) => {
+        const next = { ...prev };
+        delete next[statusModalFolder.id];
+        return next;
+      });
+      setStatusModalFolder(null);
+      setConfirmClearStatus(false);
+    } catch (err) {
+      setStatusModalError(err instanceof Error ? err.message : 'ล้างสถานะไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsSavingStatus(false);
+    }
+  }, [statusModalFolder]);
 
   // Photo Attachment Handlers (max 5)
   const handleAddPhotos = useCallback((fileList: FileList | null) => {
@@ -352,9 +508,18 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   }, []);
 
   const mapsUrl = useMemo(
-    () => buildGoogleMapsUrl(formData.latitude, formData.longitude),
-    [formData.latitude, formData.longitude]
+    () => resolveServiceRequestMapsUrl(formData),
+    [formData]
   );
+
+  const handleCopyMapsLink = useCallback(async () => {
+    if (!mapsUrl) return;
+    const ok = await copyToClipboard(mapsUrl);
+    if (ok) {
+      setCopiedMapsLink(true);
+      setTimeout(() => setCopiedMapsLink(false), 2000);
+    }
+  }, [mapsUrl]);
 
   const sanitizedFolderPreview = useMemo(() => {
     if (!formData.fullName.trim()) return '';
@@ -393,20 +558,34 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
     return null;
   }, [formData.fullName, formData.phone]);
 
+  // Ensure nearbyMapsUrl and meter values are always normalized before saving/exporting
+  const getNormalizedFormData = useCallback((): ServiceRequestFormData => {
+    const trimmedSearch = searchQuery.trim();
+    const looksLikeMeter = /^[*0-9-]{4,}$/.test(trimmedSearch);
+    const effectiveMeter = formData.nearbyPeaMeter.trim() || (looksLikeMeter ? trimmedSearch : '');
+    const effectiveMapsUrl = resolveServiceRequestMapsUrl(formData);
+    return {
+      ...formData,
+      nearbyPeaMeter: effectiveMeter,
+      nearbyMapsUrl: effectiveMapsUrl
+    };
+  }, [formData, searchQuery]);
+
   // Build embedded-photo HTML once for export or Drive upload
   const buildDocumentArtifacts = useCallback(
     async (maxDimension = 1000, quality = 0.78) => {
+      const normalized = getNormalizedFormData();
       const embedded = await Promise.all(
         photos.map(async (p) => ({
           name: p.name,
           dataUrl: await compressImageToDataUrl(p.file, maxDimension, quality)
         }))
       );
-      const html = buildServiceRequestHtml(formData, embedded);
-      const wordHtml = buildServiceRequestHtml(formData, embedded, { forWord: true });
+      const html = buildServiceRequestHtml(normalized, embedded);
+      const wordHtml = buildServiceRequestHtml(normalized, embedded, { forWord: true });
       return { html, wordHtml };
     },
-    [formData, photos]
+    [getNormalizedFormData, photos]
   );
 
   // Open Export Preview Modal
@@ -465,18 +644,18 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   }, [exportModalWordHtml, formData.fullName]);
 
   const handleDownloadCsv = useCallback(() => {
-    const csv = buildServiceRequestCsv(formData, photos.length);
+    const csv = buildServiceRequestCsv(getNormalizedFormData(), photos.length);
     const base = sanitizeDriveName(formData.fullName || 'คำร้องขอใช้ไฟ');
     triggerFileDownload(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
       `คำร้องขอใช้ไฟ_${base}.csv`
     );
     setExportNotice('ดาวน์โหลดไฟล์ Excel (.csv) เรียบร้อยแล้ว');
-  }, [formData, photos.length]);
+  }, [formData.fullName, getNormalizedFormData, photos.length]);
 
   const handleCopySummary = useCallback(
     async (folderUrl?: string) => {
-      const text = buildServiceRequestSummaryText(formData, photos.length, folderUrl);
+      const text = buildServiceRequestSummaryText(getNormalizedFormData(), photos.length, folderUrl);
       const ok = await copyToClipboard(text);
       if (ok) {
         setCopiedSummary(true);
@@ -484,7 +663,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
         setTimeout(() => setCopiedSummary(false), 2000);
       }
     },
-    [formData, photos.length]
+    [getNormalizedFormData, photos.length]
   );
 
   // Step 1 of Save: validate, check existing folder, then open confirmation modal
@@ -595,6 +774,27 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   const safeResultFolderUrl = uploadResult ? safeGoogleDriveUrl(uploadResult.folder.webViewLink) : undefined;
   const safeResultDocUrl = uploadResult ? safeGoogleDriveUrl(uploadResult.documentFile.webViewLink) : undefined;
 
+  const folderStatusCounts = useMemo(() => {
+    let unset = 0;
+    let pending = 0;
+    let revision = 0;
+    let done = 0;
+    for (const folder of savedFolders) {
+      const st = folderStatuses[folder.id]?.status;
+      if (st === 'รอเข้าตรวจระบบไฟ') pending += 1;
+      else if (st === 'แก้ไข รอเข้าตรวจสอบใหม่') revision += 1;
+      else if (st === 'เรียบร้อย') done += 1;
+      else unset += 1;
+    }
+    return { all: savedFolders.length, unset, pending, revision, done };
+  }, [folderStatuses, savedFolders]);
+
+  const filteredSavedFolders = useMemo(() => {
+    if (statusFilter === 'all') return savedFolders;
+    if (statusFilter === 'unset') return savedFolders.filter((f) => !folderStatuses[f.id]);
+    return savedFolders.filter((f) => folderStatuses[f.id]?.status === statusFilter);
+  }, [folderStatuses, savedFolders, statusFilter]);
+
   return (
     <div className="w-full max-w-md mx-auto flex flex-col gap-3 pb-4 animate-fadeIn">
       {/* 1. COMPACT PAGE HEADER */}
@@ -655,6 +855,28 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
           </div>
 
           <div className="space-y-2">
+            <div>
+              <label htmlFor="sr-request-type" className="text-[11px] font-bold text-slate-300 mb-1 flex items-center gap-1">
+                <Tag className="w-3 h-3 text-emerald-400" />
+                <span>ประเภทคำร้อง</span>
+              </label>
+              <div className="relative">
+                <select
+                  id="sr-request-type"
+                  value={formData.requestType}
+                  onChange={(e) => updateField('requestType', e.target.value as ServiceRequestType)}
+                  className="w-full appearance-none bg-slate-950 text-emerald-200 font-bold text-xs pl-3 pr-9 py-2.5 rounded-xl border border-emerald-500/40 focus:border-emerald-400 focus:outline-none transition-colors cursor-pointer"
+                >
+                  {REQUEST_TYPE_OPTIONS.map((option, idx) => (
+                    <option key={option} value={option} className="bg-slate-900 text-white font-medium">
+                      {idx + 1}. {option}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-emerald-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+
             <div>
               <label htmlFor="sr-fullname" className="text-[11px] font-bold text-slate-300 mb-1 flex items-center gap-1">
                 <User className="w-3 h-3 text-emerald-400" />
@@ -727,32 +949,35 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             </span>
           </div>
 
+          {/* Single-field Nearby PEA Search (CA & coordinates come solely from selected record) */}
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
               <input
                 id="sr-nearby-search"
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  if (!val.trim()) {
+                    handleClearNearby();
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     handleSearchNearby();
                   }
                 }}
-                placeholder="เลข PEA Meter, CA, ชื่อ หรือบ้านเลขที่..."
+                placeholder="พิมพ์เลข PEA Meter, CA, ชื่อ หรือบ้านเลขที่..."
                 className="w-full bg-slate-950 text-white placeholder-slate-500 text-xs font-medium pl-3 pr-7 py-2.5 rounded-xl border border-slate-700 focus:border-cyan-400 focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setNearbyResults([]);
-                    setHasSearchedNearby(false);
-                  }}
+                  onClick={handleClearNearby}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
-                  title="ล้างคำค้น"
+                  title="ล้างคำค้นและข้อมูลอ้างอิง"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -774,13 +999,17 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             </button>
           </div>
 
+          <p className="text-[10px] text-slate-400 leading-snug">
+            ค้นหาและแตะเลือกมิเตอร์ PEA ใกล้เคียง ระบบจะดึงข้อมูลผู้ใช้ไฟ เลข CA และพิกัดตำแหน่งให้อัตโนมัติ
+          </p>
+
           {/* Search Results Dropdown */}
           {hasSearchedNearby && (
             <div className="bg-slate-950 border border-slate-800 rounded-xl p-2 space-y-1.5 animate-fadeIn">
               <div className="flex items-center justify-between text-[10.5px] px-1">
                 <span className="font-bold text-cyan-300">
                   {nearbyResults.length > 0
-                    ? `พบ ${nearbyResults.length} รายการ (แตะเพื่อเลือกดึงพิกัด)`
+                    ? `พบ ${nearbyResults.length} รายการ (แตะเพื่อเลือกดึงข้อมูลและพิกัด)`
                     : `ไม่พบข้อมูล "${searchQuery.trim()}"`}
                 </span>
                 <button
@@ -842,14 +1071,14 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             </div>
           )}
 
-          {/* Selected Nearby PEA Card */}
-          {hasSelectedNearby && (
-            <div className="bg-cyan-950/30 border border-cyan-500/40 rounded-xl p-2.5 space-y-1.5 animate-fadeIn">
+          {/* Selected Nearby PEA Reference Summary + Read-only Coordinates & Maps Link */}
+          {hasSelectedNearby ? (
+            <div className="bg-cyan-950/30 border border-cyan-500/40 rounded-xl p-2.5 space-y-2 animate-fadeIn">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold text-cyan-300 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    <span>จุด PEA อ้างอิงที่เลือก</span>
+                    <span>ข้อมูล PEA ใกล้เคียงที่เลือก</span>
                   </div>
                   <div className="text-xs font-black text-white truncate mt-0.5">
                     {formData.nearbyName || 'ไม่ระบุชื่อ'}
@@ -863,75 +1092,97 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
                   ล้าง
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1.5">
-                <div className="truncate flex items-center gap-1">
-                  <Zap className="w-3 h-3 text-amber-400 shrink-0" />
-                  <span className="text-amber-300 font-bold truncate">{formData.nearbyPeaMeter || '-'}</span>
+
+              <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono">
+                <div className="bg-slate-950/75 border border-slate-800 rounded-lg px-2 py-1.5 min-w-0">
+                  <span className="text-[9.5px] text-amber-400 flex items-center gap-1 font-sans font-bold">
+                    <Zap className="w-2.5 h-2.5 shrink-0" />
+                    <span>PEA Meter</span>
+                  </span>
+                  <div className="text-amber-200 font-bold truncate mt-0.5">
+                    {formData.nearbyPeaMeter || '-'}
+                  </div>
                 </div>
-                <div className="truncate text-pink-300 font-bold">CA: {formData.nearbyCa || '-'}</div>
+                <div className="bg-slate-950/75 border border-slate-800 rounded-lg px-2 py-1.5 min-w-0">
+                  <span className="text-[9.5px] text-pink-400 block font-sans font-bold">CA</span>
+                  <div className="text-pink-200 font-bold truncate mt-0.5">
+                    {formData.nearbyCa || '-'}
+                  </div>
+                </div>
               </div>
+
               {formData.nearbyAddress && (
                 <div className="flex items-start gap-1 text-[10.5px] text-slate-300 leading-snug">
                   <Home className="w-3 h-3 text-cyan-400 shrink-0 mt-0.5" />
                   <span>{formData.nearbyAddress}</span>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* Coordinates + Current GPS + Maps Link */}
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-cyan-400" />
-                <span>พิกัดตำแหน่ง (Latitude / Longitude)</span>
-              </span>
-              <button
-                type="button"
-                onClick={handleUseCurrentGps}
-                disabled={isLocatingGps}
-                className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 px-2 py-1 rounded-lg cursor-pointer active:scale-95 transition-all disabled:opacity-50"
-              >
-                {isLocatingGps ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : (
-                  <Crosshair className="w-3 h-3" />
+              {formData.nearbyRoute && (
+                <div className="text-[10px] text-sky-300 font-mono">
+                  เส้นทางจดหน่วย: {formData.nearbyRoute}
+                </div>
+              )}
+
+              <div className="pt-1.5 border-t border-cyan-500/20 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-bold text-slate-300 flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-cyan-400 shrink-0" />
+                    <span>พิกัดจาก PEA ใกล้เคียง</span>
+                  </span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    {formData.latitude && formData.longitude
+                      ? `${formData.latitude}, ${formData.longitude}`
+                      : 'ไม่มีพิกัด'}
+                  </span>
+                </div>
+
+                {gpsNotice && (
+                  <p className="text-[10px] text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-2 py-1">
+                    {gpsNotice}
+                  </p>
                 )}
-                <span>GPS ปัจจุบัน</span>
-              </button>
+
+                {mapsUrl && (
+                  <div className="bg-sky-950/40 border border-sky-500/35 rounded-xl p-2 space-y-1.5">
+                    <div className="text-[10px] font-bold text-sky-300 flex items-center gap-1">
+                      <Map className="w-3 h-3 shrink-0" />
+                      <span>ลิงก์ Google Maps (บันทึกแนบไปกับเอกสาร)</span>
+                    </div>
+                    <p className="text-[10px] font-mono text-sky-100/90 break-all leading-snug bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">
+                      {mapsUrl}
+                    </p>
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="col-span-7 h-8 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
+                      >
+                        <Map className="w-3.5 h-3.5" />
+                        <span>เปิดดูแผนที่</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleCopyMapsLink}
+                        className="col-span-5 h-8 bg-slate-900 hover:bg-slate-800 text-sky-200 border border-sky-500/30 font-bold text-[11px] rounded-lg flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98]"
+                      >
+                        {copiedMapsLink ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedMapsLink ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <input
-                type="text"
-                inputMode="decimal"
-                value={formData.latitude}
-                onChange={(e) => updateField('latitude', e.target.value)}
-                placeholder="Latitude"
-                className="w-full bg-slate-900 text-white placeholder-slate-500 text-[11px] font-mono px-2.5 py-1.5 rounded-lg border border-slate-700 focus:border-cyan-400 focus:outline-none"
-              />
-              <input
-                type="text"
-                inputMode="decimal"
-                value={formData.longitude}
-                onChange={(e) => updateField('longitude', e.target.value)}
-                placeholder="Longitude"
-                className="w-full bg-slate-900 text-white placeholder-slate-500 text-[11px] font-mono px-2.5 py-1.5 rounded-lg border border-slate-700 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-            {gpsNotice && <p className="text-[10px] text-amber-300">{gpsNotice}</p>}
-            {mapsUrl && (
-              <a
-                href={mapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-8 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
-              >
-                <Map className="w-3.5 h-3.5" />
-                <span>เปิดดูพิกัดใน Google Maps</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
-          </div>
+          ) : (
+            gpsNotice && (
+              <p className="text-[10px] text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                {gpsNotice}
+              </p>
+            )
+          )}
         </div>
 
         <hr className="border-slate-800" />
@@ -1279,35 +1530,117 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             ยังไม่มีโฟลเดอร์คำร้องในโฟลเดอร์ Google Drive ปลายทาง
           </div>
         ) : (
-          <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
-            {savedFolders.map((folder) => {
-              const safeFolderHref =
-                safeGoogleDriveUrl(folder.webViewLink) ||
-                safeGoogleDriveUrl(`https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`) ||
-                TARGET_DRIVE_PARENT_FOLDER_URL;
-              return (
-                <a
-                  key={folder.id}
-                  href={safeFolderHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 hover:border-emerald-500/40 rounded-xl px-2.5 py-2 transition-all"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-100 truncate">{folder.name}</div>
-                      {folder.modifiedTime && (
-                        <div className="text-[10px] text-slate-400 font-mono">
-                          {formatThaiModifiedTime(folder.modifiedTime)}
+          <div className="space-y-2.5">
+            {/* Compact Status Filter Row */}
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: 'all', label: 'ทั้งหมด', count: folderStatusCounts.all },
+                  { id: 'unset', label: 'ยังไม่ระบุ', count: folderStatusCounts.unset },
+                  { id: 'รอเข้าตรวจระบบไฟ', label: 'รอเข้าตรวจ', count: folderStatusCounts.pending },
+                  { id: 'แก้ไข รอเข้าตรวจสอบใหม่', label: 'แก้ไข', count: folderStatusCounts.revision },
+                  { id: 'เรียบร้อย', label: 'เรียบร้อย', count: folderStatusCounts.done }
+                ] as { id: FolderStatusFilter; label: string; count: number }[]
+              ).map((chip) => {
+                const isActive = statusFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setStatusFilter(chip.id)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60'
+                        : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {chip.label} ({chip.count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredSavedFolders.length === 0 ? (
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-center text-[11px] text-slate-400">
+                ไม่มีโฟลเดอร์ในสถานะที่เลือก
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                {filteredSavedFolders.map((folder) => {
+                  const safeFolderHref =
+                    safeGoogleDriveUrl(folder.webViewLink) ||
+                    safeGoogleDriveUrl(`https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`) ||
+                    TARGET_DRIVE_PARENT_FOLDER_URL;
+                  const savedStatus = folderStatuses[folder.id];
+                  const statusMeta = savedStatus ? FOLDER_STATUS_MAP[savedStatus.status] : null;
+                  const StatusIcon = statusMeta?.icon;
+
+                  return (
+                    <div
+                      key={folder.id}
+                      className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 space-y-2 transition-all hover:border-slate-700"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <a
+                          href={safeFolderHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-2 min-w-0 flex-1 group"
+                          title="เปิดโฟลเดอร์ใน Google Drive"
+                        >
+                          <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-100 group-hover:text-emerald-300 truncate flex items-center gap-1">
+                              <span className="truncate">{folder.name}</span>
+                              <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-emerald-400 shrink-0" />
+                            </div>
+                            {folder.modifiedTime && (
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                {formatThaiModifiedTime(folder.modifiedTime)}
+                              </div>
+                            )}
+                          </div>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusModal(folder)}
+                          className={`shrink-0 px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition-all cursor-pointer active:scale-95 ${
+                            savedStatus
+                              ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
+                          }`}
+                        >
+                          {savedStatus ? 'แก้ไขสถานะ' : '+ เพิ่มสถานะ'}
+                        </button>
+                      </div>
+
+                      {savedStatus && statusMeta && StatusIcon && (
+                        <div className="space-y-1 pt-1.5 border-t border-slate-800/80">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${statusMeta.badgeClass}`}
+                            >
+                              <StatusIcon className="w-3 h-3 shrink-0" />
+                              <span>{savedStatus.status}</span>
+                            </span>
+                            <span className="text-[9.5px] text-slate-500 font-mono">
+                              อัปเดต {formatThaiUpdatedAt(savedStatus.updatedAt)}
+                            </span>
+                          </div>
+                          {savedStatus.note && (
+                            <p className="text-[10.5px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-lg px-2 py-1.5 flex items-start gap-1.5 leading-snug break-words">
+                              <MessageSquareText className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                              <span className="min-w-0 flex-1">{savedStatus.note}</span>
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
-                  </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                </a>
-              );
-            })}
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -1390,6 +1723,26 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
               </div>
             )}
 
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-1 text-[11px]">
+              <div className="font-bold text-slate-300 mb-1">ข้อมูลอ้างอิงที่จะบันทึกในเอกสาร</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400 shrink-0">ประเภทคำร้อง:</span>
+                <span className="font-bold text-emerald-300 truncate">{formData.requestType}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400 shrink-0">PEA ใกล้เคียง:</span>
+                <span className="font-mono font-bold text-amber-300 truncate">
+                  {getNormalizedFormData().nearbyPeaMeter || '- (ไม่ได้ระบุ)'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400 shrink-0">ลิงก์ Google Maps:</span>
+                <span className={`font-bold truncate ${mapsUrl ? 'text-sky-300' : 'text-slate-500'}`}>
+                  {mapsUrl ? 'แนบลิงก์แผนที่แล้ว' : '- (ไม่มีพิกัด)'}
+                </span>
+              </div>
+            </div>
+
             <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-1.5 text-[11px]">
               <div className="flex items-center justify-between font-bold text-slate-300">
                 <span>ไฟล์ที่จะอัปโหลด ({1 + photos.length} ไฟล์)</span>
@@ -1445,7 +1798,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
           onClick={() => setExportModalHtml(null)}
         >
           <div
-            className="w-full max-w-lg max-h-[92dvh] bg-slate-900 border border-amber-500/40 rounded-3xl overflow-hidden flex flex-col shadow-2xl"
+            className="w-full max-w-2xl max-h-[94dvh] bg-slate-900 border border-amber-500/40 rounded-3xl overflow-hidden flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
@@ -1456,7 +1809,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
                 <div className="min-w-0">
                   <h3 className="text-sm font-black text-white truncate">Export แบบฟอร์มคำร้องขอใช้ไฟ</h3>
                   <p className="text-[10.5px] text-slate-400 truncate">
-                    {formData.fullName.trim() || 'ตัวอย่างเอกสาร'} • แนบรูป {photos.length} รูป
+                    {formData.fullName.trim() || 'ตัวอย่างเอกสาร'} • {photos.length > 0 ? '2 หน้า A4' : '1 หน้า A4'} • แนบรูป {photos.length} รูป
                   </p>
                 </div>
               </div>
@@ -1476,13 +1829,13 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
               </div>
             )}
 
-            <div className="flex-1 min-h-[300px] bg-white overflow-hidden">
+            <div className="flex-1 min-h-[340px] bg-slate-200 overflow-hidden">
               <iframe
                 ref={printIframeRef}
                 srcDoc={exportModalHtml}
                 title="ตัวอย่างแบบฟอร์มคำร้องขอใช้ไฟ"
                 sandbox="allow-same-origin allow-modals allow-popups"
-                className="w-full h-full min-h-[340px] border-0 bg-white"
+                className="w-full h-full min-h-[360px] border-0 bg-slate-200"
               />
             </div>
 
@@ -1557,6 +1910,177 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             <p className="text-center text-[11px] text-slate-300 mt-2 truncate">
               {lightboxPhoto.name} ({formatFileSize(lightboxPhoto.size)})
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: ADD / EDIT FOLDER INSPECTION STATUS */}
+      {statusModalFolder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/80 backdrop-blur-sm animate-fadeIn"
+          onClick={handleCloseStatusModal}
+        >
+          <div
+            className="w-full max-w-md bg-slate-900 border border-emerald-500/40 rounded-3xl p-4 shadow-2xl space-y-3 text-slate-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+                  <Folder className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-white">สถานะการตรวจสอบ</h3>
+                  <p className="text-[11px] text-slate-400 truncate">{statusModalFolder.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingStatus}
+                onClick={handleCloseStatusModal}
+                className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-300">เลือกสถานะ</div>
+              {FOLDER_STATUS_OPTIONS.map((opt, idx) => {
+                const Icon = opt.icon;
+                const isSelected = draftStatus === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={isSavingStatus}
+                    onClick={() => {
+                      setDraftStatus(opt.value);
+                      setStatusModalError(null);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                      isSelected
+                        ? opt.optionActiveClass
+                        : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {idx + 1}. {opt.value}
+                      </span>
+                    </span>
+                    {opt.requiresNote && (
+                      <span className="text-[9.5px] font-bold text-rose-300 shrink-0">ต้องระบุหมายเหตุ</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="sr-status-note" className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                  <MessageSquareText className="w-3 h-3 text-slate-400" />
+                  <span>หมายเหตุ</span>
+                  {draftStatus === 'แก้ไข รอเข้าตรวจสอบใหม่' ? (
+                    <span className="text-[10px] text-rose-400 font-black">* จำเป็น</span>
+                  ) : (
+                    <span className="text-[10px] text-slate-500 font-medium">(ไม่บังคับ)</span>
+                  )}
+                </label>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {draftNote.length}/{MAX_STATUS_NOTE_LENGTH}
+                </span>
+              </div>
+              <textarea
+                id="sr-status-note"
+                rows={3}
+                maxLength={MAX_STATUS_NOTE_LENGTH}
+                disabled={isSavingStatus}
+                value={draftNote}
+                onChange={(e) => {
+                  setDraftNote(e.target.value);
+                  if (statusModalError) setStatusModalError(null);
+                }}
+                placeholder={
+                  draftStatus === 'แก้ไข รอเข้าตรวจสอบใหม่'
+                    ? 'ระบุรายละเอียดที่ต้องแก้ไข เช่น เปลี่ยนเบรกเกอร์ / ต่อสายดิน...'
+                    : 'หมายเหตุเพิ่มเติม (ถ้ามี)'
+                }
+                className={`w-full bg-slate-950 text-white placeholder-slate-500 text-xs px-3 py-2 rounded-xl border focus:outline-none resize-none ${
+                  draftStatus === 'แก้ไข รอเข้าตรวจสอบใหม่'
+                    ? 'border-rose-500/50 focus:border-rose-400'
+                    : 'border-slate-700 focus:border-emerald-400'
+                }`}
+              />
+            </div>
+
+            {statusModalError && (
+              <div className="flex items-start gap-1.5 text-[11px] text-rose-200 bg-rose-950/60 border border-rose-500/40 rounded-xl px-2.5 py-2">
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                <span>{statusModalError}</span>
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingStatus}
+                  onClick={handleCloseStatusModal}
+                  className="h-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs cursor-pointer disabled:opacity-40"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  id="btn-sr-save-folder-status"
+                  type="button"
+                  disabled={isSavingStatus}
+                  onClick={handleSaveFolderStatus}
+                  className="h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                >
+                  {isSavingStatus && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>บันทึกสถานะ</span>
+                </button>
+              </div>
+
+              {folderStatuses[statusModalFolder.id] && (
+                <div className="flex justify-center pt-0.5">
+                  {confirmClearStatus ? (
+                    <div className="flex items-center gap-2 text-[11px] bg-slate-950 border border-rose-500/40 rounded-xl px-3 py-1.5">
+                      <span className="text-rose-200">ยืนยันล้างสถานะโฟลเดอร์นี้?</span>
+                      <button
+                        type="button"
+                        disabled={isSavingStatus}
+                        onClick={() => setConfirmClearStatus(false)}
+                        className="text-slate-400 hover:text-white font-bold cursor-pointer"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingStatus}
+                        onClick={handleClearFolderStatus}
+                        className="text-rose-400 hover:text-rose-300 font-black cursor-pointer"
+                      >
+                        ยืนยันล้าง
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isSavingStatus}
+                      onClick={() => setConfirmClearStatus(true)}
+                      className="text-[11px] text-slate-400 hover:text-rose-300 inline-flex items-center gap-1 px-2 py-1 cursor-pointer disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>ล้างสถานะ</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

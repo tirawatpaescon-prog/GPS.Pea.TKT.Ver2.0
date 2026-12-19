@@ -14,7 +14,12 @@ import {
   orderBy
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { RecloserLog, RecloserWorkStatusType } from '../types';
+import {
+  RecloserLog,
+  RecloserWorkStatusType,
+  ServiceRequestFolderStatusRecord,
+  ServiceRequestFolderStatusType
+} from '../types';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
@@ -347,6 +352,126 @@ export async function deleteBatchRecloserLogsFromFirestore(logIds: string[]): Pr
       handleFirestoreError(err, OperationType.WRITE, RECLOSER_COLLECTION);
     }
     console.error('[Firebase] Error batch deleting recloser logs from Firestore:', err?.message || err);
+    throw err;
+  }
+}
+
+export const SERVICE_REQUEST_STATUS_COLLECTION = 'service_request_statuses';
+
+const VALID_SR_STATUSES = new Set<ServiceRequestFolderStatusType>([
+  'รอเข้าตรวจระบบไฟ',
+  'แก้ไข รอเข้าตรวจสอบใหม่',
+  'เรียบร้อย'
+]);
+
+/**
+ * Real-time listener for service request folder inspection statuses.
+ * Automatically synchronizes status badges and notes across all team devices.
+ */
+export function subscribeToServiceRequestFolderStatuses(
+  onUpdate: (data: Record<string, ServiceRequestFolderStatusRecord>) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const colRef = collection(db, SERVICE_REQUEST_STATUS_COLLECTION);
+
+  const unsubscribe = onSnapshot(
+    colRef,
+    (snapshot) => {
+      const results: Record<string, ServiceRequestFolderStatusRecord> = {};
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (
+          data &&
+          typeof data.folderId === 'string' &&
+          data.folderId &&
+          VALID_SR_STATUSES.has(data.status as ServiceRequestFolderStatusType)
+        ) {
+          results[data.folderId] = {
+            folderId: data.folderId,
+            folderName: typeof data.folderName === 'string' ? data.folderName : '',
+            status: data.status as ServiceRequestFolderStatusType,
+            note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : undefined,
+            updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now()
+          };
+        }
+      });
+      onUpdate(results);
+    },
+    (err) => {
+      if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
+        handleFirestoreError(err, OperationType.GET, SERVICE_REQUEST_STATUS_COLLECTION);
+      }
+      console.warn('[Firebase] Service request folder statuses operating in cached/offline state:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+
+  return unsubscribe;
+}
+
+/**
+ * Save or update inspection status for a saved Google Drive folder.
+ */
+export async function setServiceRequestFolderStatus(params: {
+  folderId: string;
+  folderName: string;
+  status: ServiceRequestFolderStatusType;
+  note?: string;
+}): Promise<ServiceRequestFolderStatusRecord> {
+  const cleanFolderId = params.folderId.trim().slice(0, 128);
+  const cleanFolderName = params.folderName.trim().slice(0, 200);
+  const cleanNote = (params.note || '').trim().slice(0, 500);
+
+  if (!cleanFolderId) {
+    throw new Error('ไม่พบรหัสโฟลเดอร์');
+  }
+  if (params.status === 'แก้ไข รอเข้าตรวจสอบใหม่' && !cleanNote) {
+    throw new Error('กรุณากรอกหมายเหตุสำหรับสถานะ "แก้ไข รอเข้าตรวจสอบใหม่"');
+  }
+
+  const record: ServiceRequestFolderStatusRecord = {
+    folderId: cleanFolderId,
+    folderName: cleanFolderName,
+    status: params.status,
+    updatedAt: Date.now(),
+    ...(cleanNote ? { note: cleanNote } : {})
+  };
+
+  try {
+    const docRef = doc(db, SERVICE_REQUEST_STATUS_COLLECTION, cleanFolderId);
+    await setDoc(docRef, {
+      folderId: record.folderId,
+      folderName: record.folderName,
+      status: record.status,
+      updatedAt: record.updatedAt,
+      ...(record.note ? { note: record.note } : {})
+    });
+    return record;
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '';
+    const code = (err as { code?: string })?.code;
+    if (code === 'permission-denied' || message.includes('Missing or insufficient permissions')) {
+      handleFirestoreError(err, OperationType.WRITE, `${SERVICE_REQUEST_STATUS_COLLECTION}/${cleanFolderId}`);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Remove inspection status for a saved Google Drive folder.
+ */
+export async function deleteServiceRequestFolderStatus(folderId: string): Promise<void> {
+  const cleanFolderId = folderId.trim().slice(0, 128);
+  if (!cleanFolderId) return;
+  try {
+    const docRef = doc(db, SERVICE_REQUEST_STATUS_COLLECTION, cleanFolderId);
+    await deleteDoc(docRef);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '';
+    const code = (err as { code?: string })?.code;
+    if (code === 'permission-denied' || message.includes('Missing or insufficient permissions')) {
+      handleFirestoreError(err, OperationType.DELETE, `${SERVICE_REQUEST_STATUS_COLLECTION}/${cleanFolderId}`);
+    }
     throw err;
   }
 }

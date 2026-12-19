@@ -67,6 +67,39 @@
         }
       },
       "required": ["id", "recloserId", "recloserName", "recordDate", "recordTime", "createdAt"]
+    },
+    "ServiceRequestFolderStatus": {
+      "title": "ServiceRequestFolderStatus",
+      "description": "Shared inspection status and optional/required note for a saved service request Google Drive folder",
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "description": "Google Drive folder ID",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Google Drive folder display name",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "description": "Current inspection status of the service request folder",
+          "enum": ["รอเข้าตรวจระบบไฟ", "แก้ไข รอเข้าตรวจสอบใหม่", "เรียบร้อย"]
+        },
+        "note": {
+          "type": "string",
+          "description": "Inspection or revision note (required when status is แก้ไข รอเข้าตรวจสอบใหม่)",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp in milliseconds when status was updated"
+        }
+      },
+      "required": ["folderId", "status", "updatedAt"]
     }
   },
   "firestore": {
@@ -81,6 +114,10 @@
     "/recloser_logs/{logId}": {
       "schema": "RecloserLog",
       "description": "Recloser logs and historical operation records, synced in real-time"
+    },
+    "/service_request_statuses/{folderId}": {
+      "schema": "ServiceRequestFolderStatus",
+      "description": "Real-time shared inspection status and notes for saved service request folders in Google Drive"
     }
   }
 }

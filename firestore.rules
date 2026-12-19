@@ -24,6 +24,20 @@ service cloud.firestore {
                            && request.resource.data.createdAt is number;
       allow delete: if true;
     }
+    match /service_request_statuses/{folderId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(['folderId', 'folderName', 'status', 'note', 'updatedAt'])
+                           && request.resource.data.folderId is string
+                           && request.resource.data.folderId == folderId
+                           && request.resource.data.folderId.size() > 0
+                           && request.resource.data.folderId.size() <= 128
+                           && (!('folderName' in request.resource.data) || (request.resource.data.folderName is string && request.resource.data.folderName.size() <= 200))
+                           && request.resource.data.status in ['รอเข้าตรวจระบบไฟ', 'แก้ไข รอเข้าตรวจสอบใหม่', 'เรียบร้อย']
+                           && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 500))
+                           && (request.resource.data.status != 'แก้ไข รอเข้าตรวจสอบใหม่' || ('note' in request.resource.data && request.resource.data.note is string && request.resource.data.note.trim().size() > 0))
+                           && request.resource.data.updatedAt is number;
+      allow delete: if true;
+    }
     match /test/connection {
       allow read: if true;
     }
