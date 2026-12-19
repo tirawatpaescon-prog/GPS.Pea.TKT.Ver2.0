@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "vite build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/((?!api(?:/|$)).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "api/service-request/folders.ts": {
+      "maxDuration": 60
+    },
+    "api/service-request/check-folder.ts": {
+      "maxDuration": 60
+    },
+    "api/service-request/upload.ts": {
+      "maxDuration": 60
+    }
+  }
+}

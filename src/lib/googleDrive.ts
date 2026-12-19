@@ -52,6 +52,12 @@ async function parseApiJson(res: Response): Promise<Record<string, unknown>> {
     json = {};
   }
   if (!res.ok) {
+    if (res.status === 413) {
+      throw new DriveApiError(
+        413,
+        'ขนาดไฟล์รวมใหญ่เกินขีดจำกัดของเซิร์ฟเวอร์ (สูงสุดประมาณ 4 MB ต่อครั้ง) กรุณาลดจำนวนรูปภาพหรือลองอัปโหลดใหม่อีกครั้ง'
+      );
+    }
     const message =
       typeof json.error === 'string' && json.error
         ? json.error
@@ -94,9 +100,15 @@ const getExtensionForMime = (mime: string, fallbackName: string): string => {
   return match ? `.${match[1].toLowerCase()}` : '.jpg';
 };
 
-async function fileToCompressedBase64(file: File): Promise<{ mimeType: string; base64: string }> {
-  // Resize to Full-HD JPEG so 5 photos stay crisp yet comfortably under mobile & server upload limits
-  const dataUrl = await compressImageToDataUrl(file, 1920, 0.84);
+// Keep JSON upload body safely below Vercel's 4.5 MB serverless request limit
+const TARGET_MAX_PAYLOAD_BYTES = Math.floor(3.8 * 1024 * 1024);
+
+async function fileToCompressedBase64(
+  file: File,
+  maxDimension: number,
+  quality: number
+): Promise<{ mimeType: string; base64: string }> {
+  const dataUrl = await compressImageToDataUrl(file, maxDimension, quality);
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) {
     throw new Error(`แปลงไฟล์รูปภาพ ${file.name} ไม่สำเร็จ`);
@@ -106,6 +118,30 @@ async function fileToCompressedBase64(file: File): Promise<{ mimeType: string; b
   const mimeType = mimeMatch ? mimeMatch[1].toLowerCase() : file.type || 'image/jpeg';
   const base64 = dataUrl.slice(commaIdx + 1);
   return { mimeType, base64 };
+}
+
+async function encodePhotosAtTier(
+  photos: File[],
+  folderName: string,
+  maxDimension: number,
+  quality: number,
+  onStep?: (index: number) => void
+): Promise<Array<{ name: string; mimeType: string; base64: string }>> {
+  const safeBase = sanitizeDriveName(folderName, 'รูปภาพ');
+  const encoded: Array<{ name: string; mimeType: string; base64: string }> = [];
+  for (let i = 0; i < photos.length; i++) {
+    onStep?.(i);
+    const file = photos[i];
+    const { mimeType, base64 } = await fileToCompressedBase64(file, maxDimension, quality);
+    const indexLabel = String(i + 1).padStart(2, '0');
+    const ext = getExtensionForMime(mimeType, file.name);
+    encoded.push({
+      name: `${indexLabel}_รูปประกอบ_${safeBase}${ext}`,
+      mimeType,
+      base64
+    });
+  }
+  return encoded;
 }
 
 export interface SaveToDriveParams {
@@ -120,23 +156,47 @@ export interface SaveToDriveParams {
 export async function saveServiceRequestToDrive(params: SaveToDriveParams): Promise<DriveUploadResult> {
   const { folderName, reuseExisting, documentBaseName, documentHtml, photos, onProgress } = params;
   const totalSteps = photos.length + 2;
+  const safeFolderName = sanitizeDriveName(folderName);
+  const safeDocBaseName = sanitizeDriveName(documentBaseName);
 
-  const encodedPhotos: Array<{ name: string; mimeType: string; base64: string }> = [];
-  for (let i = 0; i < photos.length; i++) {
-    const file = photos[i];
-    onProgress?.({
-      step: i + 1,
-      totalSteps,
-      label: `กำลังเตรียมรูปภาพ (${i + 1}/${photos.length})...`
+  const tiers: Array<[number, number]> =
+    photos.length <= 2
+      ? [
+          [1600, 0.8],
+          [1200, 0.68],
+          [900, 0.58]
+        ]
+      : [
+          [1200, 0.72],
+          [960, 0.62],
+          [768, 0.54]
+        ];
+
+  let bodyJson = '';
+  for (let t = 0; t < tiers.length; t++) {
+    const [maxDim, quality] = tiers[t];
+    const encodedPhotos = await encodePhotosAtTier(photos, safeFolderName, maxDim, quality, (i) => {
+      onProgress?.({
+        step: i + 1,
+        totalSteps,
+        label:
+          t === 0
+            ? `กำลังเตรียมรูปภาพ (${i + 1}/${photos.length})...`
+            : `กำลังย่อขนาดรูปภาพให้พอดีกับการส่ง (${i + 1}/${photos.length})...`
+      });
     });
-    const { mimeType, base64 } = await fileToCompressedBase64(file);
-    const indexLabel = String(i + 1).padStart(2, '0');
-    const ext = getExtensionForMime(mimeType, file.name);
-    encodedPhotos.push({
-      name: `${indexLabel}_รูปประกอบ_${sanitizeDriveName(folderName, 'รูปภาพ')}${ext}`,
-      mimeType,
-      base64
+
+    bodyJson = JSON.stringify({
+      folderName: safeFolderName,
+      documentBaseName: safeDocBaseName,
+      reuseExisting,
+      documentHtml,
+      photos: encodedPhotos
     });
+
+    if (photos.length === 0 || new Blob([bodyJson]).size <= TARGET_MAX_PAYLOAD_BYTES) {
+      break;
+    }
   }
 
   onProgress?.({
@@ -151,13 +211,7 @@ export async function saveServiceRequestToDrive(params: SaveToDriveParams): Prom
       'Content-Type': 'application/json',
       Accept: 'application/json'
     },
-    body: JSON.stringify({
-      folderName: sanitizeDriveName(folderName),
-      documentBaseName: sanitizeDriveName(documentBaseName),
-      reuseExisting,
-      documentHtml,
-      photos: encodedPhotos
-    })
+    body: bodyJson
   });
 
   const data = await parseApiJson(res);

@@ -394,17 +394,20 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
   }, [formData.fullName, formData.phone]);
 
   // Build embedded-photo HTML once for export or Drive upload
-  const buildDocumentArtifacts = useCallback(async () => {
-    const embedded = await Promise.all(
-      photos.map(async (p) => ({
-        name: p.name,
-        dataUrl: await compressImageToDataUrl(p.file, 1000, 0.78)
-      }))
-    );
-    const html = buildServiceRequestHtml(formData, embedded);
-    const wordHtml = buildServiceRequestHtml(formData, embedded, { forWord: true });
-    return { html, wordHtml };
-  }, [formData, photos]);
+  const buildDocumentArtifacts = useCallback(
+    async (maxDimension = 1000, quality = 0.78) => {
+      const embedded = await Promise.all(
+        photos.map(async (p) => ({
+          name: p.name,
+          dataUrl: await compressImageToDataUrl(p.file, maxDimension, quality)
+        }))
+      );
+      const html = buildServiceRequestHtml(formData, embedded);
+      const wordHtml = buildServiceRequestHtml(formData, embedded, { forWord: true });
+      return { html, wordHtml };
+    },
+    [formData, photos]
+  );
 
   // Open Export Preview Modal
   const handleOpenExport = useCallback(async () => {
@@ -543,7 +546,10 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
     });
 
     try {
-      const { html } = await buildDocumentArtifacts();
+      // Standalone photo files are uploaded separately into the same folder, so keep embedded doc previews lighter for fast mobile & serverless uploads
+      const embedMaxDim = photos.length >= 3 ? 720 : 840;
+      const embedQuality = photos.length >= 3 ? 0.6 : 0.68;
+      const { html } = await buildDocumentArtifacts(embedMaxDim, embedQuality);
       const result = await saveServiceRequestToDrive({
         folderName: targetFolderName,
         reuseExisting,
@@ -628,7 +634,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
             <p className="text-[11px] text-amber-100/90 leading-snug">{notConfiguredMessage}</p>
             <p className="text-[10.5px] text-amber-200/80 leading-snug">
               กรุณาตรวจสอบค่า <span className="font-mono font-bold">APPS_SCRIPT_URL</span> และ{' '}
-              <span className="font-mono font-bold">APPS_SCRIPT_SECRET</span> ใน Settings → Secrets แล้วรีสตาร์ตแอป (ระหว่างนี้ยังกรอกฟอร์มและกด Export เอกสารได้ตามปกติ)
+              <span className="font-mono font-bold">APPS_SCRIPT_SECRET</span> ใน Settings → Environment Variables / Secrets (Vercel หรือ AI Studio) แล้วรีสตาร์ตแอป (ระหว่างนี้ยังกรอกฟอร์มและกด Export เอกสารได้ตามปกติ)
             </p>
           </div>
         </div>
@@ -1243,7 +1249,7 @@ export const ServiceRequestTab: React.FC<ServiceRequestTabProps> = ({
               <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <span className="text-[11px] leading-snug">
                 รอการตั้งค่า <span className="font-mono font-bold">APPS_SCRIPT_URL</span> และ{' '}
-                <span className="font-mono font-bold">APPS_SCRIPT_SECRET</span> ใน Settings → Secrets เพื่อโหลดรายการโฟลเดอร์
+                <span className="font-mono font-bold">APPS_SCRIPT_SECRET</span> ใน Settings → Environment Variables / Secrets (Vercel หรือ AI Studio) เพื่อโหลดรายการโฟลเดอร์
               </span>
             </div>
             <button
